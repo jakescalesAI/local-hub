@@ -3,12 +3,14 @@
 // Deletes never erase: local items go to the Recycle Bin or Trash, server items to /root/.hub-trash.
 import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import { readFile, readdir, stat, lstat, mkdir, rename, writeFile, realpath } from 'node:fs/promises'
+import { readFile, readdir, stat, lstat, mkdir, rename, writeFile, realpath, open, unlink } from 'node:fs/promises'
+import { pipeline } from 'node:stream/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HERE, hubConfig, addonOn, tabOn } from './config.mjs'
 import { FILE_MANAGER, ICLOUD, IS_WIN, PC_NAME, POSIX_ROOTS, TRASH_NAME, listDrives, moveToTrash } from './platform.mjs'
+import { UPLOAD_LIMIT, apiDrives, cloudRoute, findMounted, hiddenMounts, onCloudChange, providerFor } from './cloud-drives.mjs'
 
 const SKIP = new Set(['node_modules', '.git', '.next', '.turbo', '.venv', '__pycache__', '.cache'])
 // Drive roots, the operating system's own folders and each account's home folder never go to the bin.
@@ -190,6 +192,28 @@ function localProvider(root, { run, label }) {
       await writeFile(p, String(text ?? ''), 'utf8')
       return { mtime: (await stat(p)).mtimeMs }
     },
+    // A file from the page, streamed to disk. Never over something that's there: rename picks "name (2).ext".
+    async upload({ path: r, name, req, rename: free }) {
+      const dir = await guard(full(r))
+      if (!(await stat(dir)).isDirectory()) throw fail('Upload target isn’t a folder')
+      const n = checkName(name)
+      let p, handle
+      for (let i = 1; !handle; i++) {
+        p = path.join(dir, i === 1 ? n : numbered(n, i))
+        refuseKeys(p)
+        try { handle = await open(p, 'wx') } catch (e) {
+          if (e.code !== 'EEXIST') throw e
+          if (!free) throw fail(`“${path.basename(p)}” already exists there`, 409)
+          if (i > 999) throw fail('Too many files with that name')
+        }
+      }
+      try { await pipeline(req, handle.createWriteStream()) } catch (e) {
+        await handle.close().catch(() => {})
+        await unlink(p).catch(() => {})
+        throw fail('The upload stopped before it finished', 400)
+      }
+      return { path: rel(p) }
+    },
     async raw(r, res, download, range) {
       const p = await guard(full(r))
       const st = await stat(p)
@@ -268,70 +292,112 @@ function drivesProvider({ run }) {
   const byId = {}
   let cache = null
   let scanning = null
+  let gen = 0 // goes up when a cloud drive is connected or hidden: the next answer waits for a scan that saw it
   async function scan() {
+    const g = gen
     const list = await listDrives(run).catch(e => { throw fail(e.message, 500) })
-    if (addonOn('icloud') && await stat(ICLOUD).then(s => s.isDirectory(), () => false)) list.push({ id: 'iCloud', label: 'iCloud Drive', type: 'iCloud' })
-    cache = { at: Date.now(), list }
+    if (addonOn('icloud') && await stat(ICLOUD).then(s => s.isDirectory(), () => false)) list.push({ id: 'iCloud', label: 'iCloud Drive', type: 'iCloud', cloud: 'icloud' })
+    // Cloud drives: the folders their apps keep on this computer, then the ones the hub signs in to (cloud-drives.mjs).
+    const found = await findMounted({ letters: list.map(d => d.id) }).catch(() => ({ folders: [], drives: [] }))
+    for (const g of found.drives) Object.assign(list.find(d => d.id === g.letter) || {}, { label: g.label, type: 'Cloud', cloud: g.cloud, bin: false, binNote: `Delete it in ${FILE_MANAGER}; Google Drive moves it to its own trash` })
+    const hidden = hiddenMounts()
+    for (const m of found.folders) {
+      if (hidden.has(m.id) || list.some(d => d.id === m.id)) continue
+      const on = IS_WIN ? list.find(d => d.id === m.path.slice(0, 2).toUpperCase()) : { type: 'Fixed' }
+      list.push({ id: m.id, label: m.label, type: 'Cloud', cloud: m.cloud, root: m.path, bin: on?.type === 'Fixed', binName: TRASH_NAME })
+    }
+    list.push(...apiDrives())
+    cache = { at: Date.now(), list, gen: g }
     writeFile(DRIVES_META, JSON.stringify(cache)).catch(() => {})
     return list
   }
   const rescan = () => (scanning ||= scan().finally(() => { scanning = null }))
   async function drives({ fresh } = {}) {
     if (fresh) return rescan()
+    for (let i = 0; gen && cache?.gen !== gen && i < 2; i++) await rescan()
     cache ||= await readFile(DRIVES_META, 'utf8').then(JSON.parse, () => null)
     if (!cache?.list?.length) return rescan()
     if (Date.now() - cache.at > 15_000) rescan().catch(() => {})
     return cache.list
   }
-  const split = r => {
-    const m = /^([A-Za-z]:|iCloud|Home|Computer)(?:\/(.*))?$/.exec(String(r || ''))
-    if (!m || (IS_WIN ? /^(Home|Computer)$/ : /:$/).test(m[1])) throw fail('Open a drive first')
-    const id = m[1].endsWith(':') ? m[1].toUpperCase() : m[1]
-    byId[id] ||= localProvider(id === 'iCloud' ? ICLOUD : POSIX_ROOTS[id] || `${id}\\`, { run, label: id === 'iCloud' ? 'iCloud Drive' : id })
-    return { id, p: byId[id], rest: m[2] || '' }
+  // A page path's drive: "D:", "iCloud", "Home" or "Computer"; a cloud folder found here ("OneDrive"); or a signed-in drive ("@dropbox").
+  async function split(r) {
+    const m = /^([A-Za-z]:|@[a-z][a-z0-9-]*|[A-Za-z][\w-]*)(?:\/(.*))?$/.exec(String(r || ''))
+    if (!m) throw fail('Open a drive first')
+    const rest = m[2] || ''
+    if (m[1].startsWith('@')) {
+      const p = providerFor(m[1].slice(1))
+      if (!p) throw fail('That drive isn’t connected any more', 404)
+      refuseKeys(rest)
+      return { id: m[1], p, rest, online: true }
+    }
+    const id = /^[a-z]:$/i.test(m[1]) ? m[1].toUpperCase() : m[1]
+    if (id === 'iCloud' || (IS_WIN ? id.endsWith(':') : POSIX_ROOTS[id])) {
+      byId[id] ||= localProvider(id === 'iCloud' ? ICLOUD : POSIX_ROOTS[id] || `${id}\\`, { run, label: id === 'iCloud' ? 'iCloud Drive' : id })
+      return { id, p: byId[id], rest }
+    }
+    const d = (await drives()).find(x => x.id === id && x.root)
+    if (!d) throw fail('Open a drive first')
+    const key = `${id}|${d.root}`
+    byId[key] ||= localProvider(d.root, { run, label: d.label })
+    return { id, p: byId[key], rest }
   }
   const pre = (id, r) => (r ? `${id}/${r}` : id)
-  const sameDrive = paths => {
-    const parts = (paths || []).map(split)
+  const sameDrive = async paths => {
+    const parts = await Promise.all((paths || []).map(split))
     if (new Set(parts.map(x => x.id)).size > 1) throw fail('Pick items from one drive at a time')
     return parts
   }
+  // Signed-in drives answer slower and sometimes not at all; a search across everything doesn't wait long for them.
+  const soon = (promise, ms) => Promise.race([promise, new Promise(resolve => setTimeout(() => resolve(null), ms).unref?.())])
   return {
+    refresh: () => { gen++; rescan().catch(() => {}) },
     async list({ path: r }) {
       if (!r) {
-        const entries = (await drives()).map(d => ({ name: d.id, label: d.label, dir: true, drive: true, type: d.type, size: d.size, free: d.free }))
+        const entries = (await drives()).map(d => ({ name: d.id, label: d.label, dir: true, drive: true, type: d.type, size: d.size, free: d.free, ...(d.cloud ? { cloud: d.cloud, account: d.account || '', online: !!d.online, binName: d.binName || '', error: d.error || '' } : {}) }))
         return { root: PC_NAME, path: '', entries }
       }
-      const { id, p, rest } = split(r)
+      const { id, p, rest, online } = await split(r)
       const out = await p.list({ path: rest })
+      if (online) out.entries = out.entries.filter(e => !holdsKeys(`${rest}/${e.name}`))
       return { ...out, root: PC_NAME, path: pre(id, out.path) }
     },
     async search({ path: r, q }) {
-      const targets = r ? [split(r)] : (await drives()).map(d => split(d.id))
-      const outs = await Promise.all(targets.map(t => t.p.search({ path: t.rest, q }).then(o => ({ ...o, id: t.id }))))
-      const results = outs.flatMap(o => o.results.map(e => ({ ...e, path: pre(o.id, e.path) }))).slice(0, RESULT_LIMIT)
+      const targets = r ? [await split(r)] : (await Promise.all((await drives()).filter(d => !d.root).map(d => split(d.id).catch(() => null)))).filter(Boolean)
+      const outs = await Promise.all(targets.map(t => {
+        const go = t.p.search({ path: t.rest, q }).then(o => ({ ...o, id: t.id }), e => (r ? Promise.reject(e) : { results: [], partial: true, id: t.id }))
+        return t.online && !r ? soon(go, 5000).then(o => o || { results: [], partial: true, id: t.id }) : go
+      }))
+      const results = outs.flatMap(o => o.results.filter(e => !holdsKeys(e.path)).map(e => ({ ...e, path: pre(o.id, e.path) }))).slice(0, RESULT_LIMIT)
       return { results, partial: outs.some(o => o.partial) }
     },
-    async mkdir({ path: r, name }) { const { id, p, rest } = split(r); return { path: pre(id, (await p.mkdir({ path: rest, name })).path) } },
-    async rename({ path: r, name }) { const { id, p, rest } = split(r); return { path: pre(id, (await p.rename({ path: rest, name })).path) } },
+    async mkdir({ path: r, name }) { const { id, p, rest } = await split(r); refuseKeys(`${rest}/${name}`); return { path: pre(id, (await p.mkdir({ path: rest, name })).path) } },
+    async rename({ path: r, name }) { const { id, p, rest } = await split(r); refuseKeys(name); return { path: pre(id, (await p.rename({ path: rest, name })).path) } },
     async move({ paths, to }) {
-      const dest = split(to)
-      const parts = sameDrive(paths)
+      const dest = await split(to)
+      const parts = await sameDrive(paths)
       if (parts.some(x => x.id !== dest.id)) throw fail(`The hub moves within one drive only; copy between drives in ${FILE_MANAGER}`)
       const out = await dest.p.move({ paths: parts.map(x => x.rest), to: dest.rest })
       return { moved: out.moved.map(m => pre(dest.id, m)) }
     },
     async delete({ paths }) {
-      const parts = sameDrive(paths)
+      const parts = await sameDrive(paths)
       if (!parts.length) throw fail('Nothing to delete')
-      const d = (await drives({ fresh: true })).find(x => x.id === parts[0].id)
-      if (d?.type !== 'Fixed' && d?.type !== 'iCloud') throw fail(`${parts[0].id} has no bin, so the hub won’t delete there; use ${FILE_MANAGER}`)
+      const d = parts[0].online ? null : (await drives({ fresh: true })).find(x => x.id === parts[0].id)
+      // Fixed drives and iCloud have this computer's bin; a signed-in drive has the service's own (WebDAV has none, so it refuses).
+      if (!parts[0].online && !(d?.type === 'Fixed' || d?.type === 'iCloud' || d?.bin)) throw fail(d?.binNote || `${parts[0].id} has no bin, so the hub won’t delete there; use ${FILE_MANAGER}`)
       const out = await parts[0].p.delete({ paths: parts.map(x => x.rest) })
       return { ...out, deleted: out.deleted.map(m => pre(parts[0].id, m)) }
     },
-    async text({ path: r }) { const { p, rest } = split(r); return p.text({ path: rest }) },
-    async write({ path: r, text, mtime }) { const { p, rest } = split(r); return p.write({ path: rest, text, mtime }) },
-    async raw(r, res, download, range) { const { p, rest } = split(r); return p.raw(rest, res, download, range) },
+    async text({ path: r }) { const { p, rest } = await split(r); return p.text({ path: rest }) },
+    async write({ path: r, text, mtime }) { const { p, rest } = await split(r); return p.write({ path: rest, text, mtime }) },
+    async raw(r, res, download, range) { const { p, rest } = await split(r); return p.raw(rest, res, download, range, sendHead) },
+    async upload({ path: r, name, req, rename: free }) {
+      const { id, p, rest, online } = await split(r)
+      refuseKeys(`${rest}/${name}`)
+      const out = online ? await p.upload({ path: rest, name, body: await bodyUpTo(req, UPLOAD_LIMIT), rename: free }) : await p.upload({ path: rest, name, req, rename: free })
+      return { path: pre(id, out.path) }
+    },
     // Your own folders, wherever Windows keeps them (OneDrive takes some over), and the newest files in them.
     async places() {
       const list = await userFolders()
@@ -345,6 +411,24 @@ function drivesProvider({ run }) {
       return { entries: (await walk(await userFolders(), n => re.test(n), 6, 4000)).slice(0, 400) }
     },
   }
+}
+
+// "Report.pdf" -> "Report (2).pdf"
+function numbered(name, i) {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? `${name.slice(0, dot)} (${i})${name.slice(dot)}` : `${name} (${i})`
+}
+// The whole body, for a drive that takes a file in one call. Over the limit, it's refused before most of it arrives.
+async function bodyUpTo(req, limit) {
+  if (Number(req.headers?.['content-length']) > limit) throw fail(`That’s over ${limit / 2 ** 20} MB, the most the hub sends to a cloud drive at once. Use the drive’s own app for it.`, 413)
+  const parts = []
+  let n = 0
+  for await (const c of req) {
+    n += c.length
+    if (n > limit) { req.destroy?.(); throw fail(`That’s over ${limit / 2 ** 20} MB, the most the hub sends to a cloud drive at once. Use the drive’s own app for it.`, 413) }
+    parts.push(c)
+  }
+  return Buffer.concat(parts)
 }
 
 function sendHead(res, name, download, size, more) {
@@ -404,12 +488,21 @@ export function createFiles({ run, sshHost, here }) {
 
   // GET /api/files/<root>[/search|/text]?path=&q=, POST /api/files/<root>/<op>,
   // GET /files/<root>/raw?path=[&download]. Returns false when the URL isn't a files route.
+  const clouds = cloudRoute()
+  onCloudChange(() => roots.drives.refresh())
   return async function route(url, req, res, { send, readBody }) {
+    if (url.pathname.startsWith('/api/clouddrives')) return clouds(url, req, res, { send, readBody })
     let m = /^\/api\/files\/(\w+)(?:\/(\w+))?$/.exec(url.pathname)
     if (m && roots[m[1]] && rootOn(m[1])) {
       const p = roots[m[1]]
       const op = m[2] || 'list'
       if (READS.has(op) && typeof p[op] !== 'function') return false
+      // POST /api/files/<root>/upload?path=<folder>&name=<file>[&rename=1], the file itself as the body.
+      if (op === 'upload' && req.method === 'POST') {
+        if (typeof p.upload !== 'function') throw fail('Uploading isn’t available here')
+        const q = k => url.searchParams.get(k) || ''
+        return send(res, 200, await p.upload({ path: q('path'), name: q('name'), rename: q('rename') === '1', req })), true
+      }
       if (req.method === 'GET' && READS.has(op)) return send(res, 200, await p[op]({ path: url.searchParams.get('path') || '', q: url.searchParams.get('q') || '' })), true
       if (req.method === 'POST' && WRITES.has(op)) return send(res, 200, await p[op](await readBody(req))), true
       return false
