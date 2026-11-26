@@ -262,3 +262,26 @@ test('House: a plan keeps only what it may hold, and the network table reads as 
   const n = parseNeighbours('Interface: 192.168.4.24 --- 0x17\n  192.168.4.28          a0-d2-b1-3a-03-ce     dynamic\n  192.168.4.255  ff-ff-ff-ff-ff-ff  static\n  224.0.0.22  01-00-5e-00-00-16  static\n  100.111.52.9  aa-bb-cc-dd-ee-ff dynamic\n192.168.4.1 dev eth0 lladdr 28:ec:22:8a:94:12 REACHABLE')
   assert.deepEqual(n, [{ ip: '192.168.4.28', mac: 'a0:d2:b1:3a:03:ce' }, { ip: '192.168.4.1', mac: '28:ec:22:8a:94:12' }])
 })
+
+test('House: a model keeps only sane walls, rooms, furniture and colours, and its room grid round-trips', async () => {
+  const { cleanModel, cleanPlan } = await import('../../house.mjs')
+  const { rle, unrle } = await import('../../house-model.js')
+  const cells = Uint8Array.from([0, 1, 1, 0, 2, 2])
+  assert.deepEqual([...unrle(rle(cells), 6)], [...cells])
+  const m = cleanModel({
+    angle: 0.1, floor: -1.3, height: 9, grid: { x0: 0, z0: 0, cell: 0.1, w: 3, h: 2, rle: rle(cells) },
+    walls: [{ id: 'w1', a: [0, 0], b: [3, 0] }, { id: 'w2', a: [0, 0] }],
+    rooms: [{ id: 'r1', name: 'Living room', floor: 'lava', at: [1, 1] }],
+    objects: [{ id: 'o1', kind: 'tv', at: [1, 1], size: [1.2, 0.3, 99], turn: 7 }, { id: 'o2', kind: 'spaceship', at: [0, 0], size: [1, 1, 1] }],
+    style: { walls: '#B7C9AE', caps: 'red', theme: 'neon' },
+  })
+  assert.equal(m.height, 4)
+  assert.deepEqual(m.walls.map(w => w.id), ['w1'])
+  assert.equal(m.rooms[0].floor, 'wood')
+  assert.deepEqual(m.objects.map(o => [o.kind, o.size[2], o.turn]), [['tv', 8, 0], ['box', 1, 0]])
+  assert.deepEqual(m.style, { walls: '#b7c9ae', caps: '#6f6a65', theme: 'auto' })
+  // A grid whose runs don't add up to its size is dropped, not drawn wrong.
+  assert.equal(cleanModel({ grid: { w: 3, h: 2, rle: [1, 5] } }).grid.w, 0)
+  // A pin made by linking a thing keeps which thing it belongs to.
+  assert.equal(cleanPlan({ pins: [{ id: 'pin-o1', kind: 'tv', pos: [0, 0, 0], obj: 'o1' }] }).pins[0].obj, 'o1')
+})

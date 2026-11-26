@@ -164,8 +164,22 @@ TOOLS.push(
   },
   {
     name: 'house_map',
-    description: 'The House tab: the rooms of the user’s home and what is pinned where (the TV, this computer, Home Assistant lights, switches and thermostats, devices on the home network), each with what it is doing right now. Call this first for anything about a room or a device in the house ("is the living room TV on", "what’s the thermostat at"), then use the pin ids it gives with house_act.',
+    description: 'The House tab: the user’s home. The model read from their scans (rooms with ids, names, size and floor; furniture with ids, kind, name, room, size in metres and position; the wall colour), what is pinned where (the TV, this computer, Home Assistant lights, switches and thermostats, devices on the home network), each with what it is doing right now, and the devices on the network. Call this first for anything about a room, a thing or a device in the house ("is the living room TV on", "what’s the thermostat at", "name the rooms"), then use its ids with house_act or house_model.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'house_model',
+    description: 'Change the House tab’s model of the home, by ids from house_map. rooms: [{ id, name?, floor? (wood|tile|stone|carpet|concrete) }]. objects: [{ id, kind?, label?, at? [x, y] metres in the model, size? [width, depth, height], turn? 0-3 quarter turns, link? }] to change one; [{ id, remove: true }] to remove one; [{ kind, at, size?, label? }] (no id) to add one the scan missed. link ties a piece of furniture to what controls it, giving it a pin with live state that house_act can use: { kind: "tv" } the TV running LocalHub, { kind: "pc" } this computer, { kind: "device", target: "<hardware address from house_map’s network list>" }, { kind: "ha", target: "<Home Assistant entity, like media_player.bedroom_tv>" }; null unlinks. walls: [{ id, remove: true }] or [{ a: [x, y], b: [x, y] }] to add one. style: { walls?: "#rrggbb", caps?: "#rrggbb" (the wall tops), theme?: light|dark|auto }. Kinds: sofa bed table desk chair counter cabinet shelf tv fridge toilet bath sink plant lamp stairs box.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        rooms: { type: 'array', items: { type: 'object' } },
+        objects: { type: 'array', items: { type: 'object' } },
+        walls: { type: 'array', items: { type: 'object' } },
+        style: { type: 'object' },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: 'house_act',
@@ -323,13 +337,43 @@ async function tvControl({ action, app, name, text: words } = {}) {
 // The House tab (house.mjs): the rooms, the pins and what each is doing, in one read; acting goes through the same route the
 // page uses, so a Home Assistant change waits for its card like any other connection write.
 async function houseMap() {
-  const [h, live] = await Promise.all([hub('/api/house'), hub('/api/house/live')])
+  const [h, live, devs] = await Promise.all([hub('/api/house'), hub('/api/house/live'), hub('/api/house/devices')])
   if (h.status !== 200) return text(h.body?.error || `HTTP ${h.status}`, true)
-  const p = h.body.plan, st = live.body?.pins || {}, room = id => p.rooms.find(r => r.id === id)?.name || ''
-  return text(JSON.stringify({ scan: h.body.scan ? 'the user’s own scan' : 'the sample house (no scan added yet)', rooms: p.rooms.map(r => r.name), pins: p.pins.map(x => ({ id: x.id, label: x.label, kind: x.kind, room: room(x.room), ...(x.kind === 'ha' ? { entity: x.target } : {}), now: st[x.id]?.text || '', on: st[x.id]?.on ?? null, ...(st[x.id]?.level != null ? { set_to: st[x.id].level } : {}) })) }))
+  const p = h.body.plan, st = live.body?.pins || {}, M = p.model
+  const roomOf = id => M?.rooms.find(r => r.id === id)?.name || p.rooms.find(r => r.id === id)?.name || (M?.rooms.some(r => r.id === id) ? `unnamed room ${id}` : '')
+  const scans = h.body.scans || []
+  const out = {
+    scans: scans.length ? scans.map(s => s.name) : 'none yet: the sample house is shown; the user adds a scan in the House tab',
+    model: M ? {
+      note: 'Positions are metres in the model’s own frame. Rooms with no name need one: suggest one from the furniture in them, then confirm with the user.',
+      style: M.style,
+      rooms: M.rooms.map(r => ({ id: r.id, name: r.name || null, area_m2: r.area, floor: r.floor })),
+      objects: M.objects.map(o => { const pin = p.pins.find(x => x.obj === o.id); return { id: o.id, kind: o.kind, ...(o.label ? { label: o.label } : {}), room: roomOf(roomAtModel(M, o.at)) || null, at: o.at, size: o.size, ...(pin ? { pin: pin.id } : {}) } }),
+    } : (scans.length ? 'not made yet: the user chooses Make model in the House tab' : null),
+    hand_named_rooms: p.rooms.map(r => r.name),
+    pins: p.pins.map(x => ({ id: x.id, label: x.label, kind: x.kind, room: roomOf(x.room), ...(x.kind === 'ha' ? { entity: x.target } : x.kind === 'device' ? { device: x.target } : {}), ...(x.obj ? { object: x.obj } : {}), now: st[x.id]?.text || '', on: st[x.id]?.on ?? null, ...(st[x.id]?.level != null ? { set_to: st[x.id].level } : {}) })),
+    network: (devs.body?.devices || []).filter(d => d.mac).map(d => ({ name: p.names[d.mac] || d.name || null, ip: d.ip, hardware_address: d.mac })),
+  }
+  return text(JSON.stringify(out))
+}
+// Which model room a point in the model is in, from the model's room grid.
+function roomAtModel(M, at) {
+  const g = M.grid
+  if (!g?.w) return ''
+  const x = Math.floor((at[0] - g.x0) / g.cell), y = Math.floor((at[1] - g.z0) / g.cell)
+  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return ''
+  let k = 0
+  const i = y * g.w + x
+  for (let j = 0; j + 1 < g.rle.length; j += 2) { if (i < k + g.rle[j + 1]) return M.rooms[g.rle[j] - 1]?.id || ''; k += g.rle[j + 1] }
+  return ''
+}
+async function houseModel(args = {}) {
+  const r = await hub('/api/house/model', { method: 'POST', body: JSON.stringify(args) })
+  if (r.status !== 200) return text(r.body?.error || `HTTP ${r.status}`, true)
+  return text(r.body.changed?.length ? `Changed ${r.body.changed.join(', ')}. The House tab shows it now.` : 'Nothing matched those ids: call house_map for them.')
 }
 const houseAct = ({ pin, action, value } = {}) => acted('/api/house/act', { pin, action, value })
-const HANDLERS = { house_map: houseMap, house_act: houseAct, tv_control: tvControl, attach_file: attachFile, connections_list: connectionsList, connection_call: connectionCall, connection_offer: connectionOffer, hub_read: hubRead, settings_update: settingsUpdate, show_site: showSite, system_info: systemInfo, git_read: gitRead, file_op: fileOp, hub_action: hubAction }
+const HANDLERS = { house_model: houseModel, house_map: houseMap, house_act: houseAct, tv_control: tvControl, attach_file: attachFile, connections_list: connectionsList, connection_call: connectionCall, connection_offer: connectionOffer, hub_read: hubRead, settings_update: settingsUpdate, show_site: showSite, system_info: systemInfo, git_read: gitRead, file_op: fileOp, hub_action: hubAction }
 
 function reply(id, result, error) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) }) + '\n')

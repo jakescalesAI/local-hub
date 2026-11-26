@@ -1,10 +1,13 @@
 // House: a 3D scan of the home, its rooms, and pins that tie a place in it to something LocalHub can see and control.
 //
-//   GET    /api/house                     -> { scan: { name, size, at } | null, plan: { rooms, pins, names, erase, tidy } }
-//   PUT    /api/house/scan                <a .glb, .usdz or .fbx file> (x-name: its file name) keeps it as the house's scan
-//   DELETE /api/house/scan                forgets the scan (the rooms and pins stay)
-//   GET    /api/house/scan.<glb|usdz|fbx> the scan, in the format it came in
-//   POST   /api/house/plan                { rooms, pins, names, erase, tidy } the whole plan, checked and kept
+//   GET    /api/house                     -> { scans: [{ id, name, size, at, format, x, y, z, spin }], plan }
+//   PUT    /api/house/scan                <a .glb, .usdz or .fbx file> (x-name: its file name) adds a scan of part of the home
+//   POST   /api/house/scan/<id>           { name?, x?, y?, z?, spin? } moves a scan to line it up with the others (m, degrees)
+//   DELETE /api/house/scan/<id>           forgets that scan (the rooms and pins stay)
+//   GET    /api/house/scan/<id>.<fmt>     a scan, in the format it came in
+//   POST   /api/house/plan                { rooms, pins, names, erase, tidy, turn, model } the whole plan, checked and kept
+//   POST   /api/house/model               { rooms?, objects?, walls?, ... } changes to the model (the Assistant's way in)
+//   GET    /api/house/model.js            the page's model reader and drawer (house-model.js)
 //   GET    /api/house/devices             -> { devices: [{ ip, mac, name, kind, paired?, here? }] } what is on the home network
 //   GET    /api/house/live                -> { pins: { <id>: { on?, text, level? } } } what each pin's thing is doing now
 //   POST   /api/house/act                 { pin, action, value? } turns it on or off, plays or pauses, sets a temperature
@@ -43,6 +46,36 @@ const str = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().sl
 const num = v => (Number.isFinite(+v) ? Math.round(+v * 1000) / 1000 : 0)
 const vec = v => (Array.isArray(v) && v.length === 3 ? v.map(num) : null)
 
+// The model of the home (house-model.js): walls, rooms and furniture, in its own frame. Only sane sizes and numbers.
+const MKINDS = new Set(['sofa', 'bed', 'table', 'desk', 'chair', 'counter', 'cabinet', 'shelf', 'tv', 'fridge', 'toilet', 'bath', 'sink', 'plant', 'lamp', 'stairs', 'box'])
+const MFLOORS = new Set(['wood', 'tile', 'stone', 'carpet', 'concrete'])
+const pt = v => (Array.isArray(v) && v.length === 2 && v.every(n => Number.isFinite(+n) && Math.abs(+n) < 1000) ? v.map(n => Math.round(+n * 100) / 100) : null)
+const MID = /^[a-z][a-z0-9-]{0,20}$/
+// How the model is drawn: wall and wall-top colours (#rrggbb), and light or dark (or following the hub's own look).
+const HEX = /^#[0-9a-f]{6}$/i
+export function cleanStyle(st) {
+  return { walls: HEX.test(st?.walls) ? st.walls.toLowerCase() : '#f6f4f0', caps: HEX.test(st?.caps) ? st.caps.toLowerCase() : '#6f6a65', theme: ['light', 'dark'].includes(st?.theme) ? st.theme : 'auto' }
+}
+export function cleanModel(m) {
+  if (!m || typeof m !== 'object') return null
+  const g = m.grid || {}
+  const w = Math.floor(+g.w), h = Math.floor(+g.h)
+  let rle = Array.isArray(g.rle) && w > 0 && h > 0 && w * h <= 1e6 ? g.rle.slice(0, 200000).map(n => Math.max(0, Math.floor(+n) || 0)) : []
+  if (rle.reduce((a, n, i) => a + (i % 2 ? n : 0), 0) !== w * h) rle = []
+  const walls = (Array.isArray(m.walls) ? m.walls : []).slice(0, 600).map(x => ({ id: str(x?.id, 20), a: pt(x?.a), b: pt(x?.b) })).filter(x => MID.test(x.id) && x.a && x.b)
+  const rooms = (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 60).map(r => ({ id: str(r?.id, 20), name: str(r?.name, 40), floor: MFLOORS.has(r?.floor) ? r.floor : 'wood', at: pt(r?.at), area: Math.max(0, num(r?.area)) })).filter(r => MID.test(r.id) && r.at)
+  const objects = (Array.isArray(m.objects) ? m.objects : []).slice(0, 300).map(o => ({
+    id: str(o?.id, 20), kind: MKINDS.has(o?.kind) ? o.kind : 'box', at: pt(o?.at),
+    size: Array.isArray(o?.size) && o.size.length === 3 ? o.size.map(n => Math.min(8, Math.max(0.03, num(n)))) : null,
+    turn: [0, 1, 2, 3].includes(o?.turn) ? o.turn : 0, ...(str(o?.label, 40) ? { label: str(o.label, 40) } : {}),
+  })).filter(o => MID.test(o.id) && o.at && o.size)
+  return {
+    v: 1, angle: num(m.angle), floor: num(m.floor), height: Math.min(4, Math.max(2, num(m.height) || 2.5)),
+    grid: rle.length ? { x0: num(g.x0), z0: num(g.z0), cell: Math.min(1, Math.max(0.02, num(g.cell) || 0.1)), w, h, rle } : { x0: 0, z0: 0, cell: 0.1, w: 0, h: 0, rle: [] },
+    walls, rooms, objects, style: cleanStyle(m.style), at: Number.isFinite(+m.at) ? +m.at : Date.now(),
+  }
+}
+
 /** A plan as sent by the page: only what it may hold, every string short, every number finite. */
 export function cleanPlan(p) {
   const rooms = (Array.isArray(p?.rooms) ? p.rooms : []).slice(0, 100).map(r => ({ id: str(r.id, 40), name: str(r.name, 40), pos: vec(r.pos) }))
@@ -50,7 +83,8 @@ export function cleanPlan(p) {
   const pins = (Array.isArray(p?.pins) ? p.pins : []).slice(0, 300).map(x => {
     const kind = KINDS.has(x.kind) ? x.kind : 'note'
     const target = kind === 'ha' ? str(x.target, 120).replace(/[^\w.]/g, '') : kind === 'device' ? str(x.target, 17).toLowerCase() : ''
-    return { id: str(x.id, 40), label: str(x.label, 60), kind, target, room: str(x.room, 40), pos: vec(x.pos) }
+    // obj: the piece of furniture in the model this pin belongs to (a pin made by linking it); it moves with it.
+    return { id: str(x.id, 40), label: str(x.label, 60), kind, target, room: str(x.room, 40), pos: vec(x.pos), ...(MID.test(x.obj) ? { obj: x.obj } : {}) }
   }).filter(x => ID_RE.test(x.id) && x.pos && (x.kind !== 'device' || MAC_RE.test(x.target)) && (x.kind !== 'ha' || /^[a-z_]+\.[\w]+$/.test(x.target)))
   const names = {}
   for (const [mac, name] of Object.entries(p?.names && typeof p.names === 'object' ? p.names : {}).slice(0, 300)) if (MAC_RE.test(mac) && str(name, 40)) names[mac] = str(name, 40)
@@ -60,8 +94,24 @@ export function cleanPlan(p) {
   const tidy = p?.tidy !== false
   // Quarter turns about the left-right axis, for a scan that came in lying on its side.
   const turn = [0, 1, 2, 3].includes(p?.turn) ? p.turn : 0
-  return { rooms, pins, names, erase, tidy, turn }
+  const model = p?.model ? cleanModel(p.model) : null
+  return { rooms, pins, names, erase, tidy, turn, ...(model ? { model } : {}) }
 }
+
+// Where things in the model are in the world (pins live in the world): the model's frame turned by its angle.
+const topOf = (m, o) => { const c = Math.cos(m.angle), s = Math.sin(m.angle); return [o.at[0] * c - o.at[1] * s, m.floor + (o.size?.[2] || 0.5) + 0.15, o.at[0] * s + o.at[1] * c].map(n => Math.round(n * 1000) / 1000) }
+function roomAt(m, at) {
+  const g = m.grid
+  if (!g?.w) return ''
+  const x = Math.floor((at[0] - g.x0) / g.cell), y = Math.floor((at[1] - g.z0) / g.cell)
+  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return ''
+  let k = 0, i = y * g.w + x
+  for (let j = 0; j + 1 < g.rle.length; j += 2) { if (i < k + g.rle[j + 1]) return m.rooms[g.rle[j] - 1]?.id || ''; k += g.rle[j + 1] }
+  return ''
+}
+
+// A scan's place among the others: moved along the floor (x, z), up or down a storey (y), turned (spin, degrees).
+const placeOf = s => ({ x: num(s?.x), y: num(s?.y), z: num(s?.z), spin: ((num(s?.spin) % 360) + 360) % 360 })
 
 /** Windows' and Linux's neighbour tables -> [{ ip, mac }] for the home network's own addresses. */
 export function parseNeighbours(text) {
@@ -79,14 +129,22 @@ export function parseNeighbours(text) {
 
 export function create({ here }) {
   const DIR = path.join(here, 'data', 'house')
-  const META = path.join(DIR, 'scan.json'), PLAN = path.join(DIR, 'plan.json')
-  const fileOf = f => path.join(DIR, `scan.${f}`)
-  const current = () => ['glb', 'usdz', 'fbx'].find(f => fs.existsSync(fileOf(f))) || ''
-  fs.mkdirSync(DIR, { recursive: true })
+  const PLAN = path.join(DIR, 'plan.json'), SCANS = path.join(DIR, 'scans'), LIST = path.join(DIR, 'scans.json')
+  fs.mkdirSync(SCANS, { recursive: true })
   const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return d } }
   const write = (f, v) => { const t = `${f}.tmp`; fs.writeFileSync(t, JSON.stringify(v, null, 2)); fs.renameSync(t, f) }
   const plan = () => cleanPlan(read(PLAN, {}))
-  const scan = () => { const f = current(); if (!f) return null; const st = fs.statSync(fileOf(f)); return { name: `scan.${f}`, size: st.size, at: st.mtimeMs, ...read(META, {}), format: f } }
+  const fileOf = s => path.join(SCANS, `${s.id}.${s.format}`)
+  const scans = () => (Array.isArray(read(LIST, [])) ? read(LIST, []) : []).filter(s => ID_RE.test(s?.id) && TYPES[s.format] && fs.existsSync(fileOf(s))).map(s => ({ id: s.id, name: str(s.name, 120), size: s.size, at: s.at, format: s.format, ...placeOf(s) }))
+  // The one scan kept before there could be several becomes the first of the list.
+  for (const f of ['glb', 'usdz', 'fbx']) {
+    const old = path.join(DIR, `scan.${f}`)
+    if (!fs.existsSync(old)) continue
+    const meta = read(path.join(DIR, 'scan.json'), {}), s = { id: 'scan-1', name: str(meta.name || `scan.${f}`, 120), size: fs.statSync(old).size, at: meta.at || Date.now(), format: f, ...placeOf({}) }
+    fs.renameSync(old, fileOf(s))
+    write(LIST, [...scans().filter(x => x.id !== s.id), s])
+    fs.rmSync(path.join(DIR, 'scan.json'), { force: true })
+  }
   const hub = async (p, init = {}) => {
     const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { ...init, headers: { 'x-hub': '1', 'content-type': 'application/json', ...(init.headers || {}) }, signal: AbortSignal.timeout(10e3) })
     let body = null
@@ -173,7 +231,7 @@ export function create({ here }) {
   function saveScan(req, res, send) {
     const len = Number(req.headers['content-length'] || 0)
     if (len > MAX_SCAN) return send(res, 413, { error: `That scan is ${Math.round(len / 2 ** 20)} MB; the most is ${MAX_SCAN / 2 ** 20} MB. Export a lighter one (fewer triangles or smaller textures).` })
-    const tmp = path.join(DIR, 'scan.part'), out = fs.createWriteStream(tmp)
+    const tmp = path.join(DIR, `scan-${process.pid}-${Date.now()}.part`), out = fs.createWriteStream(tmp)
     let size = 0, head = Buffer.alloc(0), failed = ''
     req.on('data', c => {
       if (failed) return
@@ -186,11 +244,14 @@ export function create({ here }) {
       if (failed) return
       const format = formatOf(head)
       if (!format) { fs.rmSync(tmp, { force: true }); return send(res, 400, { error: 'That isn’t a scan LocalHub can show. Export it as GLB, USDZ or FBX and add it again.' }) }
-      for (const f of ['glb', 'usdz', 'fbx']) fs.rmSync(fileOf(f), { force: true })
-      fs.renameSync(tmp, fileOf(format))
-      const meta = { name: str(decodeURIComponent(req.headers['x-name'] || `scan.${format}`), 120), size, at: Date.now(), format }
-      write(META, meta)
-      send(res, 200, { ok: true, scan: meta })
+      const list = scans()
+      if (list.length >= 30) { fs.rmSync(tmp, { force: true }); return send(res, 400, { error: 'That’s 30 scans already: remove one first.' }) }
+      let n = list.length + 1
+      while (list.some(s => s.id === `scan-${n}`)) n++
+      const meta = { id: `scan-${n}`, name: str(decodeURIComponent(req.headers['x-name'] || `scan.${format}`), 120), size, at: Date.now(), format, ...placeOf({}) }
+      fs.renameSync(tmp, fileOf(meta))
+      write(LIST, [...list, meta])
+      send(res, 200, { ok: true, scan: meta, scans: scans() })
     })
     out.on('error', e => { fs.rmSync(tmp, { force: true }); if (!res.headersSent) send(res, 500, { error: e.message }) })
     req.on('error', () => fs.rmSync(tmp, { force: true }))
@@ -204,15 +265,72 @@ export function create({ here }) {
       return void res.end(fs.readFileSync(path.join(here, 'vendor', 'three', v[1]))) || true
     }
     if (!p.startsWith('/api/house')) return false
-    if (p === '/api/house' && req.method === 'GET') return send(res, 200, { scan: scan(), plan: plan() }), true
+    if (p === '/api/house/model.js' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' })
+      return void res.end(fs.readFileSync(path.join(here, 'house-model.js'))) || true
+    }
+    if (p === '/api/house' && req.method === 'GET') return send(res, 200, { scans: scans(), plan: plan() }), true
     if (p === '/api/house/scan' && req.method === 'PUT') return saveScan(req, res, send), true
-    if (p === '/api/house/scan' && req.method === 'DELETE') { for (const f of ['glb', 'usdz', 'fbx']) fs.rmSync(fileOf(f), { force: true }); fs.rmSync(META, { force: true }); return send(res, 200, { ok: true }), true }
-    const sf = /^\/api\/house\/scan\.(glb|usdz|fbx)$/.exec(p)
-    if (sf && req.method === 'GET') {
-      if (current() !== sf[1]) return send(res, 404, { error: 'No scan in that format.' }), true
-      res.writeHead(200, { 'content-type': TYPES[sf[1]], 'content-length': fs.statSync(fileOf(sf[1])).size, 'cache-control': 'no-cache' })
-      fs.createReadStream(fileOf(sf[1])).pipe(res)
-      return true
+    const one = /^\/api\/house\/scan\/([a-z0-9-]+)(?:\.(glb|usdz|fbx))?$/.exec(p)
+    if (one) {
+      const list = scans(), s = list.find(x => x.id === one[1])
+      if (!s) return send(res, 404, { error: 'There’s no scan with that id.' }), true
+      if (one[2] && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': TYPES[s.format], 'content-length': fs.statSync(fileOf(s)).size, 'cache-control': 'no-cache' })
+        fs.createReadStream(fileOf(s)).pipe(res)
+        return true
+      }
+      if (!one[2] && req.method === 'DELETE') { fs.rmSync(fileOf(s), { force: true }); write(LIST, list.filter(x => x.id !== s.id)); return send(res, 200, { ok: true, scans: scans() }), true }
+      if (!one[2] && req.method === 'POST') {
+        const b = await readBody(req)
+        const next = { ...s, ...(str(b.name, 120) ? { name: str(b.name, 120) } : {}), ...placeOf({ ...s, ...Object.fromEntries(['x', 'y', 'z', 'spin'].filter(k => b[k] !== undefined).map(k => [k, b[k]])) }) }
+        write(LIST, list.map(x => (x.id === s.id ? next : x)))
+        return send(res, 200, { ok: true, scan: next, scans: scans() }), true
+      }
+    }
+    // Changes to the model by name, for the Assistant: { rooms: [{ id, name?, floor? }], objects: [{ id, kind?, label?, turn?, at?, size? } | { id, remove: true } | a new one], walls: [{ id, remove: true } | { id?, a, b }] }
+    if (p === '/api/house/model' && req.method === 'POST') {
+      const b = await readBody(req), cur = plan()
+      if (!cur.model) return send(res, 409, { error: 'There’s no model yet: open the House tab with a scan added and choose Make model.' }), true
+      const m = structuredClone(cur.model), changed = []
+      for (const r of Array.isArray(b.rooms) ? b.rooms : []) {
+        const x = m.rooms.find(y => y.id === r?.id)
+        if (!x) continue
+        if (typeof r.name === 'string') x.name = str(r.name, 40)
+        if (MFLOORS.has(r.floor)) x.floor = r.floor
+        changed.push(x.id)
+      }
+      if (b.style && typeof b.style === 'object') { m.style = cleanStyle({ ...m.style, ...b.style }); changed.push('style') }
+      const nextId = (list, p) => { let n = list.length + 1; while (list.some(y => y.id === `${p}${n}`)) n++; return `${p}${n}` }
+      for (const o of Array.isArray(b.objects) ? b.objects : []) {
+        const x = m.objects.find(y => y.id === o?.id)
+        if (x && o.remove) { m.objects = m.objects.filter(y => y !== x); changed.push(x.id); continue }
+        if (x) { for (const k of ['kind', 'label', 'turn', 'at', 'size']) if (o[k] !== undefined) x[k] = o[k]; changed.push(x.id); continue }
+        if (!o?.id && MKINDS.has(o?.kind) && pt(o?.at)) { const id = nextId(m.objects, 'o'); m.objects.push({ id, kind: o.kind, at: o.at, size: o.size || [0.8, 0.8, 0.8], turn: o.turn || 0, ...(o.label ? { label: o.label } : {}) }); changed.push(id) }
+      }
+      for (const w of Array.isArray(b.walls) ? b.walls : []) {
+        const x = m.walls.find(y => y.id === w?.id)
+        if (x && w.remove) { m.walls = m.walls.filter(y => y !== x); changed.push(x.id); continue }
+        if (x && pt(w.a) && pt(w.b)) { x.a = w.a; x.b = w.b; changed.push(x.id); continue }
+        if (!w?.id && pt(w?.a) && pt(w?.b)) { const id = nextId(m.walls, 'w'); m.walls.push({ id, a: w.a, b: w.b }); changed.push(id) }
+      }
+      // Linking a thing to a device makes (or moves, or removes) the pin that belongs to it, on top of it.
+      let pins = cur.pins
+      for (const o of Array.isArray(b.objects) ? b.objects : []) {
+        const x = m.objects.find(y => y.id === o?.id)
+        const mine = pins.find(p => p.obj === o?.id)
+        if (!x) { if (mine && o?.remove) pins = pins.filter(p => p !== mine); continue }
+        const link = o.link === null ? null : o.link && KINDS.has(o.link.kind) ? o.link : mine ? { kind: mine.kind, target: mine.target } : undefined
+        if (link === undefined) continue
+        if (link === null) { pins = pins.filter(p => p !== mine); changed.push(x.id); continue }
+        const pin = { id: mine?.id || `pin-${x.id}`, label: str(o.label ?? x.label ?? mine?.label, 60) || mine?.label || '', kind: link.kind, target: String(link.target || ''), room: roomAt(m, x.at), pos: topOf(m, x), obj: x.id }
+        pins = mine ? pins.map(p => (p === mine ? pin : p)) : [...pins, pin]
+      }
+      const clean = cleanPlan({ ...cur, pins, model: { ...m, at: Date.now() } })
+      const lost = pins.filter(p => !clean.pins.some(q => q.id === p.id)).length
+      if (lost) return send(res, 400, { error: 'That link isn’t right: a Home Assistant entity looks like light.kitchen; a network device is its hardware address.' }), true
+      write(PLAN, clean)
+      return send(res, 200, { ok: true, changed, model: clean.model }), true
     }
     if (p === '/api/house/plan' && req.method === 'POST') { const clean = cleanPlan(await readBody(req)); write(PLAN, clean); return send(res, 200, { ok: true, plan: clean }), true }
     if (p === '/api/house/devices' && req.method === 'GET') { const d = await devices(); return send(res, 200, { devices: d, paired: d.paired || [] }), true }
