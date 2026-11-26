@@ -96,7 +96,7 @@
     return { status: r.status, body }
   }
   const id = p => `${p}-${Math.random().toString(36).slice(2, 8)}`
-  const KIND = { tv: 'TV', pc: 'This computer', ha: 'Home Assistant', device: 'On the network', note: 'Note' }
+  const KIND = { tv: 'TV', pc: 'This computer', smart: 'Smart thing', ha: 'Home Assistant', device: 'On the network', note: 'Note' }
   const THING = { sofa: 'Sofa', sectional: 'Corner sofa', armchair: 'Armchair', bed: 'Bed', table: 'Table', coffeetable: 'Coffee table', desk: 'Desk', chair: 'Chair', stool: 'Bar stool', counter: 'Counter', stove: 'Stove', sink: 'Kitchen sink', fridge: 'Fridge', cabinet: 'Cabinet', dresser: 'Dresser', nightstand: 'Nightstand', shelf: 'Shelves', tv: 'TV', monitor: 'Monitor', speaker: 'Speaker', toilet: 'Toilet', bath: 'Bath', shower: 'Shower', basin: 'Basin', washer: 'Washer', dryer: 'Dryer', plant: 'Plant', lamp: 'Lamp', rug: 'Rug', stairs: 'Stairs', box: 'Something' }
   const FLOOR = { wood: 'Wood', tile: 'Tiles', stone: 'Stone', carpet: 'Carpet', concrete: 'Concrete' }
   const modelLook = () => S.look === 'model' && !!S.plan.model
@@ -114,7 +114,10 @@
   const roomName = r => r.name || (MOD && S.plan.model ? MOD.guessName(S.plan.model, r) : '') || ''
 
   async function load() {
-    const [h, d] = await Promise.all([api('/api/house'), api('/api/house/devices')])
+    const [h, d, sm, all] = await Promise.all([api('/api/house'), api('/api/house/devices'), api('/api/smart'), api('/api/devices')])
+    S.smart = sm.body?.things || []
+    // One device list, the Devices tab's: its names, every network a device is on.
+    S.every = (all.body?.devices || []).filter(x => !x.hidden)
     if (h.body) { S.scans = h.body.scans || []; S.plan = h.body.plan }
     if (d.body) { S.devices = d.body.devices || []; S.paired = d.body.paired || [] }
     S.loaded = true
@@ -124,6 +127,16 @@
     if (!S.plan.pins.length) { S.live = {}; return }
     const r = await api('/api/house/live')
     if (r.body?.pins) S.live = r.body.pins
+  }
+  // The model room a spot in the world is in (for a pin placed on the map), or ''.
+  const devName = d => d.name || d.own || { phone: 'A phone', tablet: 'A tablet', computer: 'A computer', router: 'Router', tv: 'A TV' }[d.kind] || 'Unnamed device'
+  const roomAtPos = pos => {
+    const M = S.plan.model
+    if (!M || !MOD) return ''
+    const c = Math.cos(M.angle), s = Math.sin(M.angle), u = pos[0] * c + pos[2] * s, v = -pos[0] * s + pos[2] * c
+    let level = 0
+    ;(M.levels || []).forEach((l, i) => { if (pos[1] >= l.floor - 0.3) level = i })
+    return MOD.roomAt(M, [u, v], level)?.id || ''
   }
   const savePlan = async () => { paint(); const r = await api('/api/house/plan', { method: 'POST', body: JSON.stringify(S.plan) }); if (r.body?.plan) S.plan = r.body.plan; paint(); await pollLive(); paint() }
 
@@ -534,7 +547,7 @@
     if (r.body?.model) { S.msg = ''; await refreshModel(true); await pollLive() } else S.msg = r.body?.error || 'That change didn’t save.'
     paint()
   }
-  const linkThing = (oid, link) => { const o = S.plan.model?.objects.find(x => x.id === oid); return changeModel({ objects: [{ id: oid, link, ...(link && !o?.label ? { label: link.kind === 'tv' ? 'TV' : link.kind === 'pc' ? 'This computer' : link.kind === 'device' ? S.plan.names[link.target] || S.devices.find(d => d.mac === link.target)?.name || THING[o?.kind] : THING[o?.kind] } : {}) }] }) }
+  const linkThing = (oid, link) => { const o = S.plan.model?.objects.find(x => x.id === oid); return changeModel({ objects: [{ id: oid, link, ...(link && !o?.label ? { label: link.kind === 'tv' ? 'TV' : link.kind === 'pc' ? 'This computer' : link.kind === 'device' ? ((d => d && devName(d))((S.every || []).find(d => d.key === link.target)) || THING[o?.kind]) : link.kind === 'smart' ? (S.smart || []).find(t => t.id === link.target)?.name || THING[o?.kind] : THING[o?.kind] } : {}) }] }) }
 
   function screenOf(pos) {
     const { THREE, camera, el } = view
@@ -702,8 +715,10 @@
   function linkHTML(o) {
     const pin = S.plan.pins.find(p => p.obj === o.id), cur = pin ? `${pin.kind}|${pin.target}` : ''
     const opts = [['', 'Nothing'], ['tv|', 'The TV running LocalHub'], ['pc|', 'This computer']]
-    for (const d of S.devices) if (d.mac) opts.push([`device|${d.mac}`, `${S.plan.names[d.mac] || d.name || 'Unnamed device'} · ${d.ip}`])
-    if (pin?.kind === 'device' && !opts.some(x => x[0] === cur)) opts.push([cur, `${S.plan.names[pin.target] || pin.target} (not online now)`])
+    for (const d of S.every || []) if (d.key !== 'self') opts.push([`device|${d.key}`, `${devName(d)} · ${d.online ? 'online' : 'offline'}`])
+    if (pin?.kind === 'device' && !opts.some(x => x[0] === cur)) opts.push([cur, `${pin.label || pin.target} (not in Devices now)`])
+    for (const t of S.smart || []) opts.push([`smart|${t.id}`, `${t.name} · ${t.text}`])
+    if (pin?.kind === 'smart' && !opts.some(x => x[0] === cur)) opts.push([cur, `${pin.label || pin.target} (not found now)`])
     opts.push(['ha|', 'A Home Assistant light, switch or thermostat…'])
     const ha = pin?.kind === 'ha' || S.haFor === o.id
     return `<label>Linked to<select data-hsolink="${o.id}">${opts.map(([v, t]) => `<option value="${E(v)}"${(ha ? v === 'ha|' : v === cur) ? ' selected' : ''}>${E(t)}</option>`).join('')}</select></label>
@@ -747,7 +762,8 @@
       ? `<div class="hs-card"><h3>Rooms <em>${M.rooms.filter(onShown).length || ''}</em></h3>${M.rooms.length ? `<div class="hs-chips">${M.rooms.filter(onShown).map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}"${r.name ? '' : ' style="opacity:.7;font-style:italic"'}>${E(roomName(r) || 'Unnamed')}</button>`).join('')}</div>${S.edit ? '<p class="hs-empty" style="margin-top:10px">Click a room’s floor or a piece of furniture to name it or change it, or ask the Assistant (“the room with the bed is Jake’s room”).</p>' : M.rooms.some(r => !r.name) ? '<p class="hs-empty" style="margin-top:10px">Grey names are guesses: Edit and click a room to name it, or ask the Assistant.</p>' : ''}` : '<p class="hs-empty">No rooms found. Line the scans up, then Make model again.</p>'}</div>`
       : `<div class="hs-card"><h3>Rooms <em>${P.rooms.length || ''}</em></h3>${P.rooms.length ? `<div class="hs-chips">${P.rooms.map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}">${E(r.name)}</button>`).join('')}</div>` : `<p class="hs-empty">${S.scans.length ? 'Choose Make model to find the rooms in your scans, or Edit, then Name a room, and click inside it.' : 'None yet. Choose Edit, then Name a room, and click inside it.'}</p>`}</div>`
     const things = `<div class="hs-card"><h3>In the house <em>${P.pins.length || ''}</em></h3>${P.pins.length ? P.pins.map(x => { const l = S.live[x.id] || {}, room = roomsList().find(r => r.id === x.room); return `<div class="hs-row"><i class="d${l.on ? ' on' : ''}"></i><div class="t" data-hspick="${x.id}"><strong>${E(x.label || KIND[x.kind])}</strong><span>${E([room?.name, l.text || KIND[x.kind]].filter(Boolean).join(' · '))}</span></div>${controlsFor(x)}${S.edit ? `<button type="button" class="hs-x" data-hsdel="${x.id}">Remove</button>` : ''}</div>` }).join('') : '<p class="hs-empty">Pin the TV, this computer, a thermostat or anything on your network where it is in the house, and control it from here or ask the Assistant.</p>'}</div>`
-    const devs = `<div class="hs-card"><h3>On your network <em>${S.devices.length || ''}</em></h3>${S.devices.length ? S.devices.map(d => `<div class="hs-row"><i class="d on"></i><div class="t">${d.mac ? `<input class="hs-name" data-hsname="${d.mac}" value="${E(S.plan.names[d.mac] || d.name || '')}" placeholder="${d.kind === 'private' ? 'A phone or laptop' : 'Unnamed device'}" aria-label="Name for ${E(d.ip)}">` : `<strong>${E(d.name)}</strong>`}<span>${E(d.ip)}${d.mac ? ` · ${d.mac}` : ''}</span></div>${d.mac && !S.plan.pins.some(x => x.target === d.mac) ? `<button type="button" class="hs-x" data-hspindev="${d.mac}">Pin</button>` : ''}</div>`).join('') : '<p class="hs-empty">Looking…</p>'}</div>`
+    const every = S.every || []
+    const devs = `<div class="hs-card"><h3>Devices <em>${every.length || ''}</em></h3>${every.length ? every.map(d => { const v = d.via?.find(v => v.online) || d.via?.[0]; return `<div class="hs-row"><i class="d${d.online ? ' on' : ''}"></i><div class="t"><strong>${E(devName(d))}</strong><span>${E([v?.network, v?.address].filter(Boolean).join(' · '))}</span></div>${d.key !== 'self' && !S.plan.pins.some(x => x.kind === 'device' && x.target === d.key) ? `<button type="button" class="hs-x" data-hspindev="${E(d.key)}">Pin</button>` : ''}</div>` }).join('') + '<p class="hs-empty" style="margin-top:8px">Name devices in the Devices tab.</p>' : '<p class="hs-empty">Looking…</p>'}</div>`
     return (S.msg ? `<div class="hs-msg">${E(S.msg)}</div>` : '') + making + placing + pickHTML() + scansHTML() + rooms + things + devs
   }
   // The rooms a pin can be in: the model's when there is one (named or guessed), else the hand-named ones.
@@ -821,12 +837,7 @@
     const part = e.target.closest?.('[data-hspart]')
     if (part) {
       S.part = part.dataset.hspart
-      for (const b of document.querySelectorAll('[data-hspart]')) b.classList.toggle('on', b === part)
-      document.querySelector('.hs').hidden = S.part === 'things'
-      const box = document.querySelector('.hs-things')
-      box.hidden = S.part !== 'things'
-      if (S.part === 'things' && window.TABS.smart) box.innerHTML = window.TABS.smart.render()
-      return
+      return showPart()
     }
     const root = e.target.closest?.('.hs')
     if (!root) return
@@ -876,7 +887,7 @@
     }
     if (t.matches('[data-hsact]')) { const [pin, a] = t.dataset.hsact.split(':'); return act(pin, a, t.dataset.hsv) }
     if (t.matches('[data-hsdel]')) { S.plan.pins = S.plan.pins.filter(x => x.id !== t.dataset.hsdel); return savePlan() }
-    if (t.matches('[data-hspindev]')) { const mac = t.dataset.hspindev, d = S.devices.find(x => x.mac === mac); S.edit = true; S.placing = { kind: 'pin', pinKind: 'device', target: mac, name: S.plan.names[mac] || d?.name || '' }; return paint() }
+    if (t.matches('[data-hspindev]')) { const key = t.dataset.hspindev, d = (S.every || []).find(x => x.key === key); S.edit = true; S.placing = { kind: 'pin', pinKind: 'device', target: key, name: d ? devName(d) : '' }; return paint() }
   })
   document.addEventListener('change', e => {
     const t = e.target
@@ -907,7 +918,7 @@
     if (pl.kind === 'room') S.plan.rooms.push({ id: id('room'), name: String(f.get('name')).trim(), pos: pl.pos })
     else {
       const kind = String(f.get('kind') || 'note')
-      S.plan.pins.push({ id: id('pin'), label: String(f.get('name')).trim(), kind, target: kind === 'ha' ? String(f.get('target') || '').trim() : kind === 'device' ? pl.target || '' : '', room: String(f.get('room') || ''), pos: pl.pos })
+      S.plan.pins.push({ id: id('pin'), label: String(f.get('name')).trim(), kind, target: kind === 'ha' ? String(f.get('target') || '').trim() : kind === 'device' || kind === 'smart' ? pl.target || '' : '', room: String(f.get('room') || '') || roomAtPos(pl.pos), pos: pl.pos })
     }
     S.placing = null
     savePlan()
@@ -925,6 +936,33 @@
     if (force || JSON.stringify(S.plan.model || null) !== before) drawModel()
   }
 
+  // The Smart things list (tabs/smart.js) asks Home where a thing is, and to put one on the map.
+  window.HubHome = {
+    whereIs(target) {
+      const p = S.plan.pins.find(x => x.kind === 'smart' && x.target === target)
+      if (!p) return null
+      return { pin: p.id, room: roomsList().find(r => r.id === p.room)?.name || '' }
+    },
+    // Back to the map, and the next click says where it is.
+    place(t) {
+      S.part = 'map'; S.edit = true; S.pick = null; S.erasing = false
+      S.placing = { kind: 'pin', pinKind: 'smart', target: t.id, name: t.name }
+      showPart()
+    },
+    show(target) {
+      const p = S.plan.pins.find(x => x.kind === 'smart' && x.target === target)
+      if (!p) return
+      S.part = 'map'; S.sel = p.id
+      showPart(); flyTo(p.pos)
+    },
+  }
+  function showPart() {
+    for (const b of document.querySelectorAll('[data-hspart]')) b.classList.toggle('on', b.dataset.hspart === S.part)
+    const map = document.querySelector('.hs'), box = document.querySelector('.hs-things')
+    if (map) map.hidden = S.part === 'things'
+    if (box) { box.hidden = S.part !== 'things'; if (S.part === 'things' && window.TABS.smart) box.innerHTML = window.TABS.smart.render() }
+    paint()
+  }
   // For looking into the view from the browser's console when something draws wrong.
   window.__house = { S, view: () => view }
   let liveTimer = 0

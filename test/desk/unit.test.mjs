@@ -304,3 +304,15 @@ test('House: a model keeps only sane walls, rooms, furniture and colours, and it
   // A pin made by linking a thing keeps which thing it belongs to.
   assert.equal(cleanPlan({ pins: [{ id: 'pin-o1', kind: 'tv', pos: [0, 0, 0], obj: 'o1' }] }).pins[0].obj, 'o1')
 })
+
+test('House: pins can be any device from the Devices tab (by its key) or a smart thing', async () => {
+  const { cleanPlan } = await import('../../house.mjs')
+  const p = cleanPlan({ pins: [
+    { id: 'p1', kind: 'device', target: 'ts:nKBqsH38m421CNTRL', pos: [0, 0, 0] },
+    { id: 'p2', kind: 'device', target: 'lan:28:ec:22:8a:94:12', pos: [0, 0, 0] },
+    { id: 'p3', kind: 'device', target: 'A0:D2:B1:3A:03:CE', pos: [0, 0, 0] },
+    { id: 'p4', kind: 'device', target: 'not a device!', pos: [0, 0, 0] },
+    { id: 'p5', kind: 'smart', target: 'kasa:kasa-1a2b3c', pos: [0, 0, 0] },
+  ] })
+  assert.deepEqual(p.pins.map(x => x.id), ['p1', 'p2', 'p3', 'p5'])
+})

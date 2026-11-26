@@ -52,7 +52,10 @@
     const from = t.source === 'ha' ? 'Home Assistant' : t.source === 'kasa' ? `Kasa · ${t.host}` : t.source === 'shelly' ? `Shelly · ${t.host}` : `Wake-on-LAN${t.host ? ` · ${t.host}` : ''}`
     const del = t.source !== 'ha' ? `<button data-sm-del="${esc(t.device)}" aria-label="Remove">✕</button>` : ''
     const dot = t.state === 'unavailable' ? 'var(--gray)' : t.on ? 'var(--green)' : 'var(--label-3, var(--gray))'
-    return `<div class="row" data-hay="${esc(`${t.name} ${t.kind} ${t.text} ${from}`.toLowerCase())}"><div class="row-line" style="min-height:52px"><span class="status" style="--c:${dot}"><i></i></span><span class="txt"><div class="t1">${esc(t.name)}</div><div class="t2">${esc(t.text)} · ${esc(from)}${t.error ? ` · ${esc(t.error)}` : ''}</div></span><span class="sm-acts">${btns}${setBtn}${del}</span></div></div>`
+    // Where it is in the home (Home's map, tabs/house.js): its room, or a button to put it there.
+    const home = window.HubHome?.whereIs?.(t.id)
+    const place = window.HubHome ? (home ? `<button data-sm-show="${esc(t.id)}">${esc(home.room || 'On the map')}</button>` : `<button data-sm-place="${esc(t.id)}" data-name="${esc(t.name)}">Put on the map</button>`) : ''
+    return `<div class="row" data-hay="${esc(`${t.name} ${t.kind} ${t.text} ${from}`.toLowerCase())}"><div class="row-line" style="min-height:52px"><span class="status" style="--c:${dot}"><i></i></span><span class="txt"><div class="t1">${esc(t.name)}</div><div class="t2">${esc(t.text)} · ${esc(from)}${t.error ? ` · ${esc(t.error)}` : ''}</div></span><span class="sm-acts">${btns}${setBtn}${place}${del}</span></div></div>`
   }
 
   function html() {
@@ -118,6 +121,8 @@
       return
     }
     if (b.dataset.smAct) act(b.dataset.smId, b.dataset.smAct)
+    if (b.dataset.smPlace) window.HubHome?.place?.({ id: b.dataset.smPlace, name: b.dataset.name })
+    if (b.dataset.smShow) window.HubHome?.show?.(b.dataset.smShow)
   })
 
   let timer = 0
