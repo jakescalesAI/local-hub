@@ -25,7 +25,7 @@ export function analyse(THREE, meshes, old = null) {
   const tris = triangles(THREE, meshes)
   if (tris.n < 50) throw new Error('The scan has too little in it to read walls from.')
   const floors = storeys(tris)
-  const main = floors.reduce((m, f, i) => (f.area > floors[m].area ? i : m), 0)
+  let main = floors.reduce((m, f, i) => (f.area > floors[m].area ? i : m), 0)
   const angle = mainAngle(tris, floors[main].floor)
   const c = Math.cos(angle), s = Math.sin(angle)
   const U = (x, z) => x * c + z * s, V = (x, z) => -x * s + z * c
@@ -50,22 +50,42 @@ export function analyse(THREE, meshes, old = null) {
       const y = tris.cy[i] - f.floor, a = tris.area[i], ny = tris.ny[i], k = gv[i] * W + gu[i]
       if (y < -0.2) continue
       if (Math.abs(ny) < 0.25 && y > 0.9 && y < Math.min(2.1, height - 0.15)) { if (Math.abs(nv[i]) > Math.abs(nu[i])) wallU[k] += a; else wallV[k] += a }
-      else if (Math.abs(ny) > 0.8 && Math.abs(y) < 0.12) floorA[k] += a
+      else if (Math.abs(ny) > 0.8 && Math.abs(y) < 0.2) floorA[k] += a
       else if (ny > 0.7 && y > 0.18 && y < Math.min(2.6, height)) { topA[k] += a; if (y > topY[k]) topY[k] = y }
     }
+    if (globalThis.__houseDebug) (globalThis.__houseDebug.levels ||= [])[L] = { W, H, u0, v0, wallU, wallV, floorA, topA }
     const found = snap([...runs(wallU, W, H, 'u', u0, v0), ...runs(wallV, W, H, 'v', u0, v0)]).map(w => ({ a: w.a.map(r2), b: w.b.map(r2) }))
     // Names from the last model stay with the room at the same spot on the same storey.
     const oldHere = old ? { angle: old.angle, rooms: (old.rooms || []).filter(r => Math.abs((old.levels?.[r.level ?? 0]?.floor ?? old.floor) - f.floor) < 1) } : null
-    const got = findRooms(found, floorA, topA, W, H, u0, v0, oldHere, angle)
+    const wallE = new Float32Array(W * H)
+    for (let i = 0; i < W * H; i++) wallE[i] = wallU[i] + wallV[i]
+    const got = findRooms(found, floorA, topA, W, H, u0, v0, oldHere, angle, wallE)
     const base = rooms.length
-    got.rooms.forEach((r, i) => rooms.push({ ...r, id: `r${base + i + 1}`, level: L }))
+    got.rooms.forEach((r, i) => rooms.push({ ...r, id: `r${base + i + 1}`, level: L, _n: base + i + 1 }))
     grids.push({ ...got.grid, rle: got.grid.rle.map((n, i) => (i % 2 === 0 && n ? n + base : n)) })
     for (const wl of got.walls) walls.push({ id: `w${walls.length + 1}`, level: L, a: wl.a, b: wl.b })
     for (const o of findObjects(topA, topY, wallU, wallV, W, H, u0, v0)) objects.push({ ...o, id: `o${objects.length + 1}`, level: L })
     levels.push({ floor: r3(f.floor), name: '' })
   })
+  // A "storey" with under 10 m² of rooms is a landing on the stairs, not a floor: its rooms and things go.
+  for (let L = levels.length - 1; L >= 0; L--) {
+    if (L === main || rooms.filter(r => r.level === L).reduce((a, r) => a + r.area, 0) >= 10) continue
+    const gone = new Set(rooms.filter(r => r.level === L).map(r => r.id))
+    levels.splice(L, 1); grids.splice(L, 1)
+    for (const list of [rooms, walls, objects]) for (let i = list.length - 1; i >= 0; i--) { if (list[i].level === L) list.splice(i, 1); else if (list[i].level > L) list[i].level-- }
+    if (L < main) main--
+    void gone
+  }
+  // Room numbers in the grids follow the rooms list: renumber after any storey went.
+  const renum = new Map()
+  rooms.forEach((r, i) => { renum.set(r._n, i + 1); r.id = `r${i + 1}` })
+  grids.forEach(g => { g.rle = g.rle.map((n, i) => (i % 2 === 0 && n ? renum.get(n) || 0 : n)) })
+  rooms.forEach(r => delete r._n)
+  walls.forEach((wl, i) => { wl.id = `w${i + 1}` }); objects.forEach((o, i) => { o.id = `o${i + 1}` })
+  // With three storeys or more, the main floor is the second from the bottom (a basement under it), whichever is biggest.
+  if (levels.length >= 3) main = 1
   // Storeys are named from the main one: the basement below it, upstairs above.
-  levels.forEach((l, i) => { l.name = i === main ? (levels.length > 1 ? 'Main floor' : 'Home') : i < main ? (main - i === 1 ? 'Basement' : `Lower level ${main - i}`) : (i - main === 1 ? 'Upstairs' : `Floor ${i - main + 1}`) })
+  levels.forEach((l, i) => { l.name = i === main ? (levels.length > 1 ? 'Main floor' : 'Home') : i < main ? (main - i === 1 ? 'Basement' : `Lower level ${main - i}`) : (['2nd floor', '3rd floor'][i - main - 1] || `Floor ${i - main + 1}`) })
   const M = { v: 2, angle: r3(angle), floor: levels[main].floor, main, height: 2.4, levels, grids, walls, rooms, objects, ...(old?.style ? { style: old.style } : {}) }
   for (const o of M.objects) o.turn = faceOf(M, o)
   return M
@@ -74,20 +94,28 @@ export function analyse(THREE, meshes, old = null) {
 // Storeys: the floor heights with a lot of flat area facing up (or down: scans flip faces), at least 2 m apart, each with
 // walls above it. Lowest first.
 function storeys(T) {
-  const bins = new Map()
-  for (let i = 0; i < T.n; i++) if (Math.abs(T.ny[i]) > 0.9) { const k = Math.round(T.cy[i] / 0.05); bins.set(k, (bins.get(k) || 0) + T.area[i]) }
+  // A scan keeps its faces one way round: floors face up, ceilings face down. Only floors count here, so a ceiling is
+  // never taken for the storey above.
+  const bins = new Map(), ceil = new Map()
+  for (let i = 0; i < T.n; i++) {
+    if (T.ny[i] > 0.9) { const k = Math.round(T.cy[i] / 0.05); bins.set(k, (bins.get(k) || 0) + T.area[i]) }
+    else if (T.ny[i] < -0.9) { const k = Math.round(T.cy[i] / 0.05); ceil.set(k, (ceil.get(k) || 0) + T.area[i]) }
+  }
   const near = k => (bins.get(k - 1) || 0) + (bins.get(k) || 0) + (bins.get(k + 1) || 0)
   const cand = [...bins.keys()].map(k => [k * 0.05, near(k)]).sort((p, q) => q[1] - p[1])
   const top = cand[0]?.[1] || 0, out = []
   for (const [y, a] of cand) {
     if (a < top * 0.08 || out.length >= 4) break
-    if (out.some(f => Math.abs(f.floor - y) < 2.0)) continue
+    if (out.some(f => Math.abs(f.floor - y) < 2.4)) continue // a storey is at least 2.4 m: closer is a landing or a step
     // A floor has walls standing on it; a ceiling or a flat roof seen from inside doesn't.
     let wall = 0
     for (let i = 0; i < T.n; i++) if (Math.abs(T.ny[i]) < 0.25 && T.cy[i] > y + 0.9 && T.cy[i] < y + 1.9) wall += T.area[i]
     if (wall < a * 0.15) continue
-    // Of a floor and the ceiling just above it, the floor is the lower.
-    out.push({ floor: y, area: a })
+    // How high its ceiling is (the most ceiling 1.9 to 3.6 m above it): storeys of two scans that are one storey have
+    // the same, so a basement's low ceiling tells it from the main floor's.
+    let cBest = 0, clear = null
+    for (const [k, ca] of ceil) { const h = k * 0.05 - y; if (h > 1.9 && h < 3.6 && ca > cBest) { cBest = ca; clear = h } }
+    out.push({ floor: y, area: a, clear: cBest > a * 0.1 ? clear : null })
   }
   if (!out.length) { const { floor } = levels(T); out.push({ floor, area: 1 }) }
   return out.sort((p, q) => p.floor - q.floor)
@@ -212,15 +240,18 @@ function mainAngle(T, floor) {
 // Walls along one axis: rows of the grid with enough wall in them, as runs at least 40 cm long with gaps of up to 30 cm
 // closed, then runs on rows close together (the two faces of one wall) merged into one wall at their middle.
 function runs(A, W, H, along, u0, v0) {
-  const MIN = 0.012 // m² of wall face in a 5 cm cell for it to count (a fully seen wall gives about 0.06)
+  const MIN = 0.009 // m² of wall face in a 5 cm cell for it to count (a fully seen wall gives about 0.06)
   const lines = along === 'u' ? H : W, len = along === 'u' ? W : H
   const at = (line, i) => (along === 'u' ? A[line * W + i] : A[i * W + line])
   const segs = []
   for (let line = 0; line < lines; line++) {
     let start = -1, last = -1
     for (let i = 0; i <= len; i++) {
-      // A cell counts if it or a neighbouring row has wall in it: walls seen at an angle smear over two rows.
-      const on = i < len && (at(line, i) + (line > 0 ? at(line - 1, i) : 0) + (line < lines - 1 ? at(line + 1, i) : 0)) * 0.6 > MIN
+      // A cell counts if it, or a row up to 10 cm either side, has wall in it: walls seen at an angle smear over rows,
+      // and a long wall drifts a few centimetres along its length where the phone's tracking drifted.
+      let e = 0
+      if (i < len) for (let k = -2; k <= 2; k++) { const l = line + k; if (l >= 0 && l < lines) { const x = at(l, i); if (x > e) e = x } }
+      const on = e > MIN
       if (on) { if (start < 0) start = i; last = i }
       else if (start >= 0 && (i === len || i - last > 6)) {
         if ((last - start + 1) * CELL >= 0.4) segs.push({ line, from: start, to: last + 1, w: 0 })
@@ -278,7 +309,7 @@ function snap(walls) {
 
 // Rooms: the floor the scan saw (and what stands on it), split by the walls. Doors are gaps in walls, so rooms are first
 // found as the places at least 45 cm from any wall or edge (a door is narrower than twice that), then grown back out.
-function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
+function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle, wallE) {
   walls = walls.slice()
   const k = ROOM_CELL / CELL, w = Math.ceil(W / k), h = Math.ceil(H / k)
   const seen = new Uint8Array(w * h)
@@ -293,6 +324,23 @@ function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
       const x = Math.floor(a[0] + (b[0] - a[0]) * i / n), y = Math.floor(a[1] + (b[1] - a[1]) * i / n)
       if (x >= 0 && y >= 0 && x < w && y < h) block[y * w + x] = 1
     }
+  }
+  // Every bit of wall the scan saw stands in the way, not only the walls that came out as straight lines: a wall that
+  // drifted, or was half hidden by furniture, still keeps two rooms apart.
+  if (wallE) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (wallE[y * W + x] > 0.009) block[Math.floor(y / k) * w + Math.floor(x / k)] = 1
+  // Inside is also any space walls close in (even if its floor wasn't seen): what can't be reached from the edge of the
+  // scan without crossing a wall, with gaps under 40 cm in the walls closed for this.
+  {
+    const wide = new Uint8Array(w * h)
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (block[y * w + x]) for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const xx = x + i, yy = y + j; if (xx >= 0 && yy >= 0 && xx < w && yy < h) wide[yy * w + xx] = 1 }
+    const out = new Uint8Array(w * h), st = []
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((x === 0 || y === 0 || x === w - 1 || y === h - 1) && !wide[y * w + x]) { out[y * w + x] = 1; st.push(y * w + x) }
+    while (st.length) {
+      const c = st.pop(), x = c % w, y = (c - x) / w
+      for (const j of [x > 0 ? c - 1 : -1, x < w - 1 ? c + 1 : -1, y > 0 ? c - w : -1, y < h - 1 ? c + w : -1]) if (j >= 0 && !out[j] && !wide[j]) { out[j] = 1; st.push(j) }
+    }
+    // Only enclosed spaces next to seen floor count, so a closed box of furniture faces in the yard doesn't become a room.
+    inside = Uint8Array.from(inside, (v, i) => (v || (!out[i] && !wide[i]) ? 1 : 0))
   }
   const free = new Uint8Array(w * h)
   for (let i = 0; i < w * h; i++) free[i] = inside[i] && !block[i] ? 1 : 0
@@ -342,58 +390,23 @@ function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
     }
     return len >= 0.9 && same / n < 0.7
   })
-  // Rooms from the walls: the walls' lines cut the floor into rectangles; two rectangles side by side are one room when
-  // the line between them is mostly open (no wall, or a wide opening), and two rooms when a wall covers most of it, so a
-  // doorway keeps rooms apart. Rectangles mostly outside what was seen are outside.
+  // Rooms snapped to the walls: the walls' lines cut the floor into rectangles, and each rectangle goes to the room most
+  // of it is in (the rooms having been found from every bit of wall the scan saw), or to outside; so rooms are clean
+  // shapes that end at their walls, and split where the scan's walls split them.
   const cuts = (vals, max) => [...new Set([0, max, ...vals.map(v => Math.max(0, Math.min(max, Math.round(v))))])].sort((p, q) => p - q)
   const vWalls = walls.filter(wl => Math.abs(wl.b[0] - wl.a[0]) < Math.abs(wl.b[1] - wl.a[1])), uWalls = walls.filter(wl => !vWalls.includes(wl))
   const xs = cuts(vWalls.map(wl => (wl.a[0] - u0) / ROOM_CELL), w), zs = cuts(uWalls.map(wl => (wl.a[1] - v0) / ROOM_CELL), h)
-  const nx = xs.length - 1, nz = zs.length - 1, P = new Int32Array(nx * nz).fill(-1), size = new Float64Array(nx * nz)
-  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-    let n = 0, seen = 0
-    for (let y = zs[j]; y < zs[j + 1]; y++) for (let x = xs[i]; x < xs[i + 1]; x++) { n++; if (inside[y * w + x]) seen++ }
-    if (n && seen >= n * 0.45) { P[j * nx + i] = j * nx + i; size[j * nx + i] = n * ROOM_CELL * ROOM_CELL }
+  const snapped = new Int32Array(w * h)
+  for (let a = 0; a + 1 < xs.length; a++) for (let b = 0; b + 1 < zs.length; b++) {
+    const count = new Map()
+    let n = 0, ins = 0
+    for (let y = zs[b]; y < zs[b + 1]; y++) for (let x = xs[a]; x < xs[a + 1]; x++) { n++; const l = label[y * w + x]; if (l) count.set(l, (count.get(l) || 0) + 1); if (inside[y * w + x]) ins++ }
+    let best = 0, bc = 0
+    for (const [l, c] of count) if (c > bc) { bc = c; best = l }
+    if (!best || bc < n * 0.35 || ins < n * 0.45) continue
+    for (let y = zs[b]; y < zs[b + 1]; y++) for (let x = xs[a]; x < xs[a + 1]; x++) snapped[y * w + x] = best
   }
-  const find = c => { while (P[c] !== c) { P[c] = P[P[c]]; c = P[c] } return c }
-  const join = (p, q) => { p = find(p); q = find(q); if (p !== q) { P[q] = p; size[p] += size[q] } }
-  // How much of a line (at fixed coordinate `at`, from lo to hi) has a wall on it.
-  const covered = (list, k, at, lo, hi) => {
-    const j = 1 - k, spans = []
-    for (const wl of list) if (Math.abs(wl.a[k] - at) < 0.13) { const p = Math.max(lo, Math.min(wl.a[j], wl.b[j])), q = Math.min(hi, Math.max(wl.a[j], wl.b[j])); if (q > p) spans.push([p, q]) }
-    spans.sort((p, q) => p[0] - q[0])
-    let sum = 0, end = lo
-    for (const [p, q] of spans) { if (q > end) { sum += q - Math.max(p, end); end = q } }
-    return sum / Math.max(1e-6, hi - lo)
-  }
-  const edges = []
-  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-    const c = j * nx + i
-    if (P[c] < 0) continue
-    if (i + 1 < nx && P[c + 1] >= 0) edges.push([c, c + 1, covered(vWalls, 0, u0 + xs[i + 1] * ROOM_CELL, v0 + zs[j] * ROOM_CELL, v0 + zs[j + 1] * ROOM_CELL), (zs[j + 1] - zs[j]) * ROOM_CELL])
-    if (j + 1 < nz && P[c + nx] >= 0) edges.push([c, c + nx, covered(uWalls, 1, v0 + zs[j + 1] * ROOM_CELL, u0 + xs[i] * ROOM_CELL, u0 + xs[i + 1] * ROOM_CELL), (xs[i + 1] - xs[i]) * ROOM_CELL])
-  }
-  for (const [p, q, cov] of edges) if (cov < 0.4) join(p, q)
-  // A piece under 2 m² on its own is a nook of the room it opens most onto.
-  for (let pass = 0; pass < 3; pass++) {
-    const open = new Map()
-    for (const [p, q, cov, len] of edges) {
-      const rp = find(p), rq = find(q)
-      if (rp === rq) continue
-      for (const [x, y] of [[rp, rq], [rq, rp]]) if (size[x] < 2) { const o = (1 - cov) * len; if (!open.has(x) || open.get(x)[1] < o) open.set(x, [y, o]) }
-    }
-    if (!open.size) break
-    for (const [x, [y]] of open) if (find(x) !== find(y)) join(y, x)
-  }
-  const region = new Map()
-  label.fill(0)
-  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-    const c = j * nx + i
-    if (P[c] < 0) continue
-    const r = find(c)
-    if (!region.has(r)) region.set(r, region.size + 1)
-    const l = region.get(r)
-    for (let y = zs[j]; y < zs[j + 1]; y++) for (let x = xs[i]; x < xs[i + 1]; x++) label[y * w + x] = l
-  }
+  label.set(snapped)
   // The label spot: furthest from the room's own edges.
   dist.fill(-1)
   const dq = []
@@ -428,30 +441,39 @@ function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
       // Old frame to world to new frame: both frames share the world origin, so it is one turn by the difference.
       const p = [r.at[0] * dc - r.at[1] * ds, r.at[0] * ds + r.at[1] * dc]
       const hit = rooms[toNew(p) - 1]
-      if (hit && !hit.name) { hit.name = r.name; hit.floor = r.floor || hit.floor }
+      if (hit && !hit.name) { hit.name = r.name; hit.floor = r.floor || hit.floor; if (r.auto) hit.auto = true; if (r.walls) hit.walls = r.walls }
     }
   }
-  // The house's outline is closed: wherever a room meets outside and no wall was seen, there is one.
-  const edge = []
-  for (let y = 0; y <= h; y++) {
-    let start = -1
-    for (let x = 0; x <= w; x++) {
-      const up = y > 0 && x < w ? out[(y - 1) * w + x] : 0, dn = y < h && x < w ? out[y * w + x] : 0
-      const on = x < w && (!up !== !dn)
-      if (on && start < 0) start = x
-      if (!on && start >= 0) { if (x - start >= 3) edge.push({ a: [u0 + start * ROOM_CELL, v0 + y * ROOM_CELL], b: [u0 + x * ROOM_CELL, v0 + y * ROOM_CELL] }); start = -1 }
-    }
+  // Walls where rooms meet: along the outline of the house everywhere (closing it), and between two rooms wherever the
+  // scan saw wall along that line, with the gaps it didn't (doorways, openings) left open.
+  const edge = [], k2 = ROOM_CELL / CELL
+  // Wall seen near a point on a room edge: any 5 cm cell within 10 cm of it.
+  const seenAt = (u, v) => {
+    if (!wallE) return false
+    const gx = Math.floor((u - u0) / CELL), gy = Math.floor((v - v0) / CELL)
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const x = gx + i, y = gy + j; if (x >= 0 && y >= 0 && x < W && y < H && wallE[y * W + x] > 0.006) return true }
+    return false
   }
-  for (let x = 0; x <= w; x++) {
-    let start = -1
-    for (let y = 0; y <= h; y++) {
-      const lf = x > 0 && y < h ? out[y * w + x - 1] : 0, rt = x < w && y < h ? out[y * w + x] : 0
-      const on = y < h && (!lf !== !rt)
-      if (on && start < 0) start = y
-      if (!on && start >= 0) { if (y - start >= 3) edge.push({ a: [u0 + x * ROOM_CELL, v0 + start * ROOM_CELL], b: [u0 + x * ROOM_CELL, v0 + y * ROOM_CELL] }); start = -1 }
+  // Runs along one boundary line: on while the two sides differ (and, between rooms, the wall is seen), gaps under 30 cm closed.
+  const scan = (n, sideA, sideB, pt) => {
+    let start = -1, last = -1
+    const push = (s0, s1) => { if (s1 - s0 >= 3) edge.push({ a: pt(s0), b: pt(s1) }) }
+    for (let i = 0; i <= n; i++) {
+      const A = i < n ? sideA(i) : 0, B = i < n ? sideB(i) : 0
+      const differ = i < n && A !== B
+      const on = differ && (!A || !B || (() => { const p0 = pt(i), p1 = pt(i + 1); return seenAt((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2) })())
+      if (on) { if (start < 0) start = i; last = i }
+      else if (start >= 0 && (!differ || i - last > 3)) { push(start, last + 1); start = -1 }
     }
+    if (start >= 0) push(start, last + 1)
   }
-  const all = [...walls, ...edge.filter(e => !walls.some(wl => covers(wl, e)))]
+  for (let y = 0; y <= h; y++) scan(w, x => (y > 0 ? out[(y - 1) * w + x] : 0), x => (y < h ? out[y * w + x] : 0), x => [u0 + x * ROOM_CELL, v0 + y * ROOM_CELL])
+  for (let x = 0; x <= w; x++) scan(h, y => (x > 0 ? out[y * w + x - 1] : 0), y => (x < w ? out[y * w + x] : 0), y => [u0 + x * ROOM_CELL, v0 + y * ROOM_CELL])
+  // Seen walls that run inside one room (not on any room edge) are dropped: tall furniture, or a wall the rooms ignore.
+  walls = walls.filter(wl => edge.some(e => covers(e, wl) || covers(wl, e)) || Math.hypot(wl.b[0] - wl.a[0], wl.b[1] - wl.a[1]) >= 2.5)
+  void k2
+  // The room edges are the walls (they sit exactly where rooms end); a long seen wall no edge follows is kept as well.
+  const all = [...edge, ...walls.filter(wl => !edge.some(e => covers(e, wl)) && Math.hypot(wl.b[0] - wl.a[0], wl.b[1] - wl.a[1]) >= 2.5)]
     .map((wl, i) => ({ id: `w${i + 1}`, a: wl.a.map(r2), b: wl.b.map(r2) }))
   return { grid: { x0: r3(u0), z0: r3(v0), cell: ROOM_CELL, w, h, rle: rle(out) }, rooms, walls: all }
 }
@@ -545,7 +567,7 @@ function findObjects(topA, topY, wallU, wallV, W, H, u0, v0) {
 function kindOf(w, d, h, a) {
   const long = Math.max(w, d), short = Math.min(w, d)
   // Tall things are cupboards until a picture says otherwise (Identify with AI tells a fridge from a wardrobe).
-  if (h > 1.45) return long > 0.8 && short <= 0.6 ? 'shelf' : long >= 0.5 && short >= 0.4 ? 'cabinet' : ''
+  if (h > 1.45) return a < 0.25 ? '' : long > 0.8 && short <= 0.6 ? 'shelf' : long >= 0.7 && short >= 0.4 ? 'cabinet' : ''
   if (h < 0.35 || a < 0.3) return ''
   if (long >= 1.8 && long <= 2.4 && short >= 1.1 && h >= 0.4 && h < 0.8) return 'bed'
   if (long >= 1.4 && long <= 3.4 && short >= 0.7 && short <= 1.15 && h >= 0.6 && h <= 1.0) return 'sofa'
@@ -916,29 +938,70 @@ export function wallAngle(THREE, meshes) {
 export function lineUp(THREE, prints) {
   const P = prints.map(p => {
     const T = triangles(THREE, p.meshes)
-    const { floor } = levels(T)
-    return { id: p.id, T, floor, angle: mainAngle(T, floor), size: T.n }
+    const st = storeys(T), floors = st.map(f => f.floor), clears = st.map(f => f.clear), { floor } = levels(T)
+    return { id: p.id, T, floors, clears, angle: mainAngle(T, floor), size: T.n }
   }).filter(p => p.size > 50)
   if (!P.length) return []
-  P.sort((a, b) => b.size - a.size)
+  // The scan through the most storeys goes first: its own floors are already at the right heights to each other.
+  P.sort((a, b) => b.floors.length - a.floors.length || b.size - a.size)
   const C = 0.2, F = 0.05
   const first = P[0], out = [{ id: first.id, spin: deg(first.angle), x: 0, y: 0, z: 0, score: 1 }]
-  const placed = [{ p: first, th: first.angle, x: 0, z: 0 }]
+  const placed = [{ p: first, th: first.angle, x: 0, z: 0, y: 0 }]
   const left = P.slice(1)
+  // Storeys are matched too: a scan of the basement and main floor goes where its floors meet the others' floors, not
+  // with its biggest floor on theirs. Every way its storeys could sit on the storeys already placed is tried.
+  const worldFloors = () => {
+    const out = []
+    for (const q of placed) q.p.floors.forEach((f, i) => {
+      const w = out.find(w => Math.abs(w - (f + q.y)) < 0.6)
+      if (w === undefined) { out.push(f + q.y); clearOf.set(+(f + q.y).toFixed(2), q.p.clears[i]) }
+      // The storey's ceiling height, from whichever scan measured it.
+      else if (q.p.clears[i] != null && clearAt(w) == null) clearOf.set(+w.toFixed(2), q.p.clears[i])
+    })
+    return out
+  }
+  const clearOf = new Map(), clearAt = Fw => { for (const [k, c] of clearOf) if (Math.abs(k - Fw) < 0.6 && c != null) return c; return null }
+  // Two storeys are one only if their ceilings are about as high (a basement's is lower than the main floor's).
+  const alike = (c1, c2) => c1 == null || c2 == null || Math.abs(c1 - c2) < 0.35
   while (left.length) {
-    const merged = merge(placed, C)
+    const cache = new Map(), at = Fw => { const k = Fw.toFixed(1); if (!cache.has(k)) cache.set(k, merge(placed, C, Fw)); return cache.get(k) }
     let best = null
-    for (const p of left) for (let k = 0; k < 4; k++) {
-      const th = p.angle + k * Math.PI / 2, r = raster(p, th, C), hit = search(merged, r)
-      if (hit && (!best || hit.score > best.score)) best = { p, th, ...hit }
+    for (const p of left) for (const [fi, fp] of p.floors.entries()) for (const Fw of worldFloors()) {
+      const merged = at(Fw)
+      if (!merged) continue
+      for (let k = 0; k < 4; k++) {
+        const th = p.angle + k * Math.PI / 2, r = raster(p, th, C, fp), hit = search(merged, r)
+        if (!hit) continue
+        // Its other storeys must fit too, at the same place: the score is every storey it shares with what is placed.
+        const y = Fw - fp
+        let total = hit.score
+        for (const f of p.floors) {
+          if (f === fp) continue
+          const W2 = worldFloors().find(w => Math.abs(w - (f + y)) < 0.6)
+          if (W2 === undefined) continue
+          const m2 = at(W2), h2 = m2 && search(m2, raster(p, th, C, f), [Math.round(hit.x / C), Math.round(hit.z / C)], 0)
+          total += h2 ? h2.score : -raster(p, th, C, f).W.length * 0.5
+        }
+        if (!best || total > best.score) best = { p, th, fp, fi, Fw, ...hit, score: total }
+      }
     }
     if (!best) break
     // Finer: 5 cm steps around the best 20 cm spot.
-    const mf = merge(placed, F), rf = raster(best.p, best.th, F)
-    const near = search(mf, rf, [Math.round(best.x / F), Math.round(best.z / F)], 5)
+    const mf = merge(placed, F, best.Fw), rf = raster(best.p, best.th, F, best.fp)
+    const near = mf && search(mf, rf, [Math.round(best.x / F), Math.round(best.z / F)], 5)
     const x = near ? near.x : best.x, z = near ? near.z : best.z
-    out.push({ id: best.p.id, spin: deg(best.th), x: r2(x), y: r3(first.floor - best.p.floor), z: r2(z), score: Math.round(best.score) })
-    placed.push({ p: best.p, th: best.th, x, z })
+    // Its height: the average over every storey it shares with what is placed, not just the one it was matched on.
+    // Where it lines up sideways can be any storey (a basement's outer walls follow the house above it); its height comes
+    // from a storey whose ceiling is as high as its own, the nearest such one.
+    let Fy = best.Fw
+    if (!alike(best.p.clears[best.fi], clearAt(best.Fw))) {
+      const ok = worldFloors().filter(w => alike(best.p.clears[best.fi], clearAt(w))).sort((a, b) => Math.abs(a - best.Fw) - Math.abs(b - best.Fw))
+      if (ok.length) Fy = ok[0]
+    }
+    const y0 = Fy - best.fp, shared = best.p.floors.map((f, i) => { const w = worldFloors().find(w => Math.abs(w - (f + y0)) < 0.6); return w === undefined || !alike(best.p.clears[i], clearAt(w)) ? null : w - f }).filter(d => d !== null)
+    const y = shared.length ? shared.reduce((a, d) => a + d, 0) / shared.length : y0
+    out.push({ id: best.p.id, spin: deg(best.th), x: r2(x), y: r3(y), z: r2(z), score: Math.round(best.score) })
+    placed.push({ p: best.p, th: best.th, x, z, y })
     left.splice(left.indexOf(best.p), 1)
   }
   return out
@@ -947,10 +1010,10 @@ const deg = a => Math.round(((a * 180 / Math.PI) % 360 + 360) % 360 * 10) / 10
 
 // A scan seen from above, turned by th (as a group's rotation.y), on a grid of C metres: its wall cells and open floor
 // cells, as integer cell coordinates.
-function raster(p, th, C) {
+function raster(p, th, C, fl) {
   const T = p.T, c = Math.cos(th), s = Math.sin(th), wall = new Map(), floor = new Map()
   for (let i = 0; i < T.n; i++) {
-    const y = T.cy[i] - p.floor
+    const y = T.cy[i] - fl
     const isWall = Math.abs(T.ny[i]) < 0.25 && y > 0.9 && y < 2.0, isFloor = Math.abs(T.ny[i]) > 0.8 && Math.abs(y) < 0.12
     if (!isWall && !isFloor) continue
     const x = Math.floor((T.cx[i] * c + T.cz[i] * s) / C), z = Math.floor((-T.cx[i] * s + T.cz[i] * c) / C), k = x * 100003 + z
@@ -965,8 +1028,10 @@ function raster(p, th, C) {
 }
 
 // The placed scans as dense grids: wall (spread a cell each way, as the two faces of one wall are a cell or so apart) and floor.
-function merge(placed, C) {
-  const rs = placed.map(q => ({ r: raster(q.p, q.th, C), dx: Math.round(q.x / C), dz: Math.round(q.z / C) }))
+// Only the storey at world height Fw: each placed scan's own floor that sits there (null when none does).
+function merge(placed, C, Fw) {
+  const rs = placed.map(q => { const f = q.p.floors.find(f => Math.abs(f + q.y - Fw) < 0.6); return f === undefined ? null : { r: raster(q.p, q.th, C, f), dx: Math.round(q.x / C), dz: Math.round(q.z / C) } }).filter(Boolean)
+  if (!rs.length) return null
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
   for (const { r, dx, dz } of rs) for (const [x, z] of [...r.W, ...r.F]) { x0 = Math.min(x0, x + dx); x1 = Math.max(x1, x + dx); z0 = Math.min(z0, z + dz); z1 = Math.max(z1, z + dz) }
   x0 -= 2; z0 -= 2; x1 += 2; z1 += 2
@@ -1025,3 +1090,4 @@ function search(M, r, around = null, reach = 0) {
   }
   return best
 }
+export { storeys, triangles as _triangles }

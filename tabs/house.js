@@ -385,7 +385,7 @@
   // scans with the ceiling cut away; the Assistant's model (ChatGPT, through the hub) says what each room is and what
   // each piece is, and points out furniture the shapes alone missed (a TV on a wall, a toilet). Names given by hand stay.
   const KIND_HEIGHT = { sofa: 0.85, sectional: 0.85, armchair: 0.85, bed: 0.6, table: 0.75, coffeetable: 0.45, desk: 0.75, chair: 0.9, stool: 0.75, counter: 0.92, stove: 0.92, sink: 0.92, fridge: 1.8, cabinet: 1.1, dresser: 1.0, nightstand: 0.55, shelf: 1.8, tv: 1.1, monitor: 0.45, speaker: 0.9, toilet: 0.8, bath: 0.6, shower: 2.0, basin: 0.9, washer: 0.9, dryer: 0.9, plant: 1.0, lamp: 1.5, rug: 0.02, stairs: 2.4, box: 0.5 }
-  function snapshot(cam, w, h) {
+  function snapshot(cam, w, h, draw) {
     const { THREE, renderer, scene } = view
     const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 })
     const before = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha()
@@ -399,6 +399,7 @@
     const ctx = c.getContext('2d'), img = ctx.createImageData(w, h)
     for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
     ctx.putImageData(img, 0, 0)
+    if (draw) draw(ctx)
     return c.toDataURL('image/jpeg', 0.85)
   }
   async function identifyAll() {
@@ -415,7 +416,7 @@
     view.model.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) { keepPlanes.push([m, m.clippingPlanes]); m.clippingPlanes = cutPlane; m.needsUpdate = true } })
     if (view.drawn) view.drawn.visible = false
     view.model.visible = true
-    const rooms = [], cams = {}, objects = []
+    const rooms = [], cams = {}, objects = [], plans = [], frames = {}
     try {
       const bounds = M.rooms.map(() => [Infinity, Infinity, -Infinity, -Infinity])
       for (const g of M.grids || []) {
@@ -437,7 +438,28 @@
         cam.updateMatrixWorld(); cam.updateProjectionMatrix()
         const k = 640 / Math.max(wu, wv), pw = Math.max(64, Math.round(wu * k)), ph = Math.max(64, Math.round(wv * k))
         rooms.push({ id: r.id, image: snapshot(cam, pw, ph), w: Math.round(wu * 10) / 10, d: Math.round(wv * 10) / 10 })
+        frames[r.id] = { u0, u1, v0, v1 }
         cams[r.id] = cam
+      })
+      // Each storey whole, from above, every room outlined and labelled with its id: how the rooms fit together (a room
+      // with two cars in it beside the driveway is the garage) is plain from this, not from one room on its own.
+      ;(M.grids || []).forEach((g, L) => {
+        if (!g?.w || !M.rooms.some(r => (r.level ?? 0) === L)) return
+        cutAt(L)
+        const fl = floorOf(M, L), wu = g.w * g.cell, wv = g.h * g.cell, mid = toWorld(M, [g.x0 + wu / 2, g.z0 + wv / 2], 0, L)
+        const cam = new THREE.OrthographicCamera(-wu / 2, wu / 2, wv / 2, -wv / 2, 0.1, 50)
+        cam.position.set(mid[0], fl + 6, mid[2]); cam.up.set(sn, 0, -c); cam.lookAt(mid[0], fl, mid[2]); cam.updateMatrixWorld(); cam.updateProjectionMatrix()
+        const k = 1200 / Math.max(wu, wv), pw = Math.round(wu * k), ph = Math.round(wv * k), lab = MOD.unrle(g.rle, g.w * g.h), px = g.cell * k
+        plans.push({ level: L, name: M.levels?.[L]?.name || '', image: snapshot(cam, pw, ph, ctx => {
+          ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 3
+          for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) {
+            const l = lab[y * g.w + x]
+            if (x + 1 < g.w && lab[y * g.w + x + 1] !== l) { ctx.beginPath(); ctx.moveTo((x + 1) * px, y * px); ctx.lineTo((x + 1) * px, (y + 1) * px); ctx.stroke() }
+            if (y + 1 < g.h && lab[(y + 1) * g.w + x] !== l) { ctx.beginPath(); ctx.moveTo(x * px, (y + 1) * px); ctx.lineTo((x + 1) * px, (y + 1) * px); ctx.stroke() }
+          }
+          ctx.font = 'bold 30px sans-serif'; ctx.lineWidth = 6; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff'
+          for (const r of M.rooms.filter(r => (r.level ?? 0) === L)) { const x = (r.at[0] - g.x0) * k - 20, y = (r.at[1] - g.z0) * k + 10; ctx.strokeText(r.id, x, y); ctx.fillText(r.id, x, y) }
+        }) })
       })
       for (const o of M.objects) {
         cutAt(o.level)
@@ -449,19 +471,24 @@
       }
     } finally {
       for (const [m, pl] of keepPlanes) { m.clippingPlanes = pl; m.needsUpdate = true }
+      void plans
       if (view.drawn) view.drawn.visible = wasDrawn
       view.model.visible = wasModel
     }
     S.note = `Asking the Assistant what is in ${rooms.length} rooms and ${objects.length} pieces of furniture… this takes a minute or two.`; paint()
-    const r = await api('/api/house/identify', { method: 'POST', body: JSON.stringify({ rooms, objects }) })
+    const r = await api('/api/house/identify', { method: 'POST', body: JSON.stringify({ plans, rooms, objects }) })
     S.note = ''
     if (r.status !== 200 || !r.body) { S.making = false; S.msg = r.body?.error || 'The pictures couldn’t be looked at.'; return paint() }
     // What came back, as changes to the model.
-    const ch = { rooms: [], objects: [] }
+    const ch = { rooms: [], objects: [], splits: [] }
     for (const a of r.body.rooms || []) {
       const room = M.rooms.find(x => x.id === a.id)
       if (!room) continue
-      ch.rooms.push({ id: room.id, ...(room.name ? {} : { name: a.name || '' }), floor: a.floor })
+      // A name somebody gave stays; one the AI gave before is its guess, and this look replaces it.
+      ch.rooms.push({ id: room.id, ...(room.name && !room.auto ? {} : { name: a.name || '', auto: true }), floor: a.floor })
+      // One open space that is two rooms: split it where the picture says (its left/top part keeps this room).
+      const sp = a.split, f = frames[a.id]
+      if (sp && sp.line !== 'none' && f && sp.at > 0.1 && sp.at < 0.9 && !(room.name && !room.auto)) ch.splits.push({ room: room.id, axis: sp.line === 'down' ? 'u' : 'v', at: sp.line === 'down' ? f.u0 + sp.at * (f.u1 - f.u0) : f.v0 + sp.at * (f.v1 - f.v0), first: sp.first, second: sp.second, auto: true })
     }
     const kept = []
     for (const a of r.body.objects || []) {

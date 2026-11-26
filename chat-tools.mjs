@@ -169,7 +169,7 @@ TOOLS.push(
   },
   {
     name: 'house_model',
-    description: 'Change the House tab’s model of the home, by ids from house_map. rooms: [{ id, name?, floor? (wood|tile|stone|carpet|concrete), walls? "#rrggbb" (that room’s wall colour; "" for the house’s) }]. objects: [{ id, kind?, label?, at? [x, y] metres in the model, size? [width, depth, height], turn? 0-3 quarter turns, link? }] to change one; [{ id, remove: true }] to remove one; [{ kind, at, size?, label? }] (no id) to add one the scan missed. link ties a piece of furniture to what controls it, giving it a pin with live state that house_act can use: { kind: "tv" } the TV running LocalHub, { kind: "pc" } this computer, { kind: "device", target: "<hardware address from house_map’s network list>" }, { kind: "ha", target: "<Home Assistant entity, like media_player.bedroom_tv>" }; null unlinks. walls: [{ id, remove: true }] or [{ a: [x, y], b: [x, y] }] to add one. style: { walls?: "#rrggbb" (every room without its own colour), caps?: "#rrggbb" (the wall tops), theme?: light|dark|auto }. A new object or wall goes on the storey given as level (index in house_map’s levels), else the main floor. Colours are only changed when the user asks; pick a real colour for a name ("sage" → "#b7c9ae"). Kinds: sofa sectional armchair bed table coffeetable desk chair stool counter stove sink fridge cabinet dresser nightstand shelf tv monitor speaker toilet bath shower basin washer dryer plant lamp rug stairs box.',
+    description: 'Change the House tab’s model of the home, by ids from house_map. rooms: [{ id, name?, floor? (wood|tile|stone|carpet|concrete), walls? "#rrggbb" (that room’s wall colour; "" for the house’s) }]. objects: [{ id, kind?, label?, at? [x, y] metres in the model, size? [width, depth, height], turn? 0-3 quarter turns, link? }] to change one; [{ id, remove: true }] to remove one; [{ kind, at, size?, label? }] (no id) to add one the scan missed. link ties a piece of furniture to what controls it, giving it a pin with live state that house_act can use: { kind: "tv" } the TV running LocalHub, { kind: "pc" } this computer, { kind: "device", target: "<hardware address from house_map’s network list>" }, { kind: "ha", target: "<Home Assistant entity, like media_player.bedroom_tv>" }; null unlinks. walls: [{ id, remove: true }] or [{ a: [x, y], b: [x, y] }] to add one. style: { walls?: "#rrggbb" (every room without its own colour), caps?: "#rrggbb" (the wall tops), theme?: light|dark|auto }. A new object or wall goes on the storey given as level (index in house_map’s levels), else the main floor. Colours are only changed when the user asks; pick a real colour for a name ("sage" → "#b7c9ae"). splits: [{ room, axis: "u"|"v", at, first, second }] divides one room into two along a straight line (an open-plan kitchen and living room): at is a position in the model (x for axis u, y for v); the part before keeps the room and is named first. notes: the whole text of what the family says about the home (floors, which room is which, corrections), which Identify with AI always follows: add to it, never drop what is there, when the user corrects the model. Kinds: sofa sectional armchair bed table coffeetable desk chair stool counter stove sink fridge cabinet dresser nightstand shelf tv monitor speaker toilet bath shower basin washer dryer plant lamp rug stairs box.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -177,6 +177,8 @@ TOOLS.push(
         objects: { type: 'array', items: { type: 'object' } },
         walls: { type: 'array', items: { type: 'object' } },
         style: { type: 'object' },
+        splits: { type: 'array', items: { type: 'object' } },
+        notes: { type: 'string' },
       },
       additionalProperties: false,
     },
@@ -352,6 +354,7 @@ async function houseMap() {
       objects: M.objects.map(o => { const pin = p.pins.find(x => x.obj === o.id); return { id: o.id, level: o.level ?? 0, kind: o.kind, ...(o.label ? { label: o.label } : {}), room: roomOf(roomAtModel(M, o.at, o.level ?? 0)) || null, at: o.at, size: o.size, facing: ['+y', '+x', '-y', '-x'][o.turn || 0], ...(pin ? { pin: pin.id } : {}) } }),
     } : (scans.length ? 'not made yet: the user chooses Make model in the House tab' : null),
     hand_named_rooms: p.rooms.map(r => r.name),
+    notes: p.notes || '',
     pins: p.pins.map(x => ({ id: x.id, label: x.label, kind: x.kind, room: roomOf(x.room), ...(x.kind === 'ha' ? { entity: x.target } : x.kind === 'device' ? { device: x.target } : {}), ...(x.obj ? { object: x.obj } : {}), now: st[x.id]?.text || '', on: st[x.id]?.on ?? null, ...(st[x.id]?.level != null ? { set_to: st[x.id].level } : {}) })),
     network: (devs.body?.devices || []).filter(d => d.mac).map(d => ({ name: p.names[d.mac] || d.name || null, ip: d.ip, hardware_address: d.mac })),
   }

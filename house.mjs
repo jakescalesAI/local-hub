@@ -48,8 +48,9 @@ const ROOM_TYPES = ['living room', 'kitchen', 'dining room', 'bedroom', 'bathroo
 const identifySchema = () => ({
   type: 'object', additionalProperties: false, required: ['rooms', 'objects'],
   properties: {
-    rooms: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'type', 'name', 'floor', 'things'], properties: {
+    rooms: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'type', 'name', 'floor', 'split', 'things'], properties: {
       id: { type: 'string' }, type: { type: 'string', enum: ROOM_TYPES }, name: { type: 'string' }, floor: { type: 'string', enum: ['wood', 'tile', 'stone', 'carpet', 'concrete'] },
+      split: { type: 'object', additionalProperties: false, required: ['line', 'at', 'first', 'second'], properties: { line: { type: 'string', enum: ['none', 'down', 'across'] }, at: { type: 'number' }, first: { type: 'string' }, second: { type: 'string' } } },
       things: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'label', 'x', 'y', 'w', 'h'], properties: {
         kind: { type: 'string', enum: [...MKINDS_LIST] }, label: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } },
     } } },
@@ -90,7 +91,7 @@ export function cleanModel(m) {
   })
   const lvl = x => (Number.isInteger(x) && x >= 0 && x < n ? x : 0)
   const walls = (Array.isArray(m.walls) ? m.walls : []).slice(0, 900).map(x => ({ id: str(x?.id, 20), level: lvl(x?.level), a: pt(x?.a), b: pt(x?.b) })).filter(x => MID.test(x.id) && x.a && x.b)
-  const rooms = (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 60).map(r => ({ id: str(r?.id, 20), level: lvl(r?.level), name: str(r?.name, 40), floor: MFLOORS.has(r?.floor) ? r.floor : 'wood', ...(HEX.test(r?.walls) ? { walls: r.walls.toLowerCase() } : {}), at: pt(r?.at), area: Math.max(0, num(r?.area)) })).filter(r => MID.test(r.id) && r.at)
+  const rooms = (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 60).map(r => ({ id: str(r?.id, 20), level: lvl(r?.level), name: str(r?.name, 40), ...(r?.auto === true && str(r?.name, 40) ? { auto: true } : {}), floor: MFLOORS.has(r?.floor) ? r.floor : 'wood', ...(HEX.test(r?.walls) ? { walls: r.walls.toLowerCase() } : {}), at: pt(r?.at), area: Math.max(0, num(r?.area)) })).filter(r => MID.test(r.id) && r.at)
   const objects = (Array.isArray(m.objects) ? m.objects : []).slice(0, 300).map(o => ({
     id: str(o?.id, 20), level: lvl(o?.level), kind: MKINDS.has(o?.kind) ? o.kind : 'box', at: pt(o?.at),
     size: Array.isArray(o?.size) && o.size.length === 3 ? o.size.map(x => Math.min(8, Math.max(0.03, num(x)))) : null,
@@ -122,7 +123,10 @@ export function cleanPlan(p) {
   // Quarter turns about the left-right axis, for a scan that came in lying on its side.
   const turn = [0, 1, 2, 3].includes(p?.turn) ? p.turn : 0
   const model = p?.model ? cleanModel(p.model) : null
-  return { rooms, pins, names, erase, tidy, turn, ...(model ? { model } : {}) }
+  // What the family says about the home ("three floors: basement, main and 2nd"; "the room with the cars is the garage"),
+  // read by Identify with AI every time, so a correction is never lost when the model is made again.
+  const notes = String(p?.notes ?? '').replace(/\r\n/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, 2000)
+  return { rooms, pins, names, erase, tidy, turn, ...(notes.trim() ? { notes } : {}), ...(model ? { model } : {}) }
 }
 
 // Where things in the model are in the world (pins live in the world): the model's frame turned by its angle.
@@ -255,7 +259,8 @@ export function create({ here }) {
   }
 
   // ---------- what is in the pictures: the Assistant's model, through Codex ----------
-  async function identify({ rooms = [], objects = [] } = {}) {
+  async function identify({ plans = [], rooms = [], objects = [] } = {}) {
+    const notes = plan().notes || ''
     const { findCodex } = await import('./chat.mjs')
     const { hubConfig } = await import('./config.mjs')
     const codex = findCodex()
@@ -271,6 +276,7 @@ export function create({ here }) {
         files.push(f)
         return true
       }
+      for (const p of plans.slice(0, 6)) if (keep('plan', `l${Number(p.level) || 0}`, p.image)) lines.push(`Picture ${files.length}: the whole ${str(p.name, 30) || 'floor'}, straight down from above with the ceiling cut away; every room is outlined in yellow and labelled with its id. Use it to see how the rooms fit together and which is which: rooms with cars in them are the garage, ground outside the house is the driveway, patio or yard.`)
       for (const r of rooms.slice(0, 30)) if (keep('room', r.id, r.image)) lines.push(`Picture ${files.length}: room ${r.id}, seen straight down from above with the ceiling cut away. It is ${Number(r.w) || '?'} m wide (left to right) and ${Number(r.d) || '?'} m deep (top to bottom).`)
       for (const o of objects.slice(0, 60)) if (keep('thing', o.id, o.image)) lines.push(`Picture ${files.length}: thing ${o.id}, seen from above at an angle; the piece in the middle measures about ${(o.size || []).map(n => Number(n).toFixed(1)).join(' × ')} m (width × depth × height).`)
       if (!files.length) return { status: 400, body: { error: 'No pictures came with that.' } }
@@ -280,9 +286,11 @@ export function create({ here }) {
         'These are pictures of a home from a phone LiDAR scan (textured, a little rough). Say what is in them.',
         ...lines,
         '',
-        'For each room picture: its type, a short name the family would use (like "Living room", "Kitchen", "Main bedroom", "Upstairs bathroom"), the floor (wood, tile, stone, carpet or concrete), and the furniture and appliances you can see as things, each with its kind, a short label, and its box in the picture as x, y (centre) and w, h, all from 0 to 1 of the picture\'s width and height. Include TVs (on a wall or a stand), beds, sofas, tables, toilets, baths, showers, kitchen counters, stoves, fridges, washers.',
+        'For each room picture: its type, a name of one to three words the family would use, with no description (like "Living room", "Kitchen", "Garage", "Bedroom", "Bathroom", "Hall", "Office"; never "Bedroom with two beds" or "Wood floor hallway"; if two rooms would get the same name, number them: "Bedroom 2"), the floor (wood, tile, stone, carpet or concrete), and the furniture and appliances you can see as things, each with its kind, a short label, and its box in the picture as x, y (centre) and w, h, all from 0 to 1 of the picture\'s width and height. Include TVs (on a wall or a stand), beds, sofas, tables, toilets, baths, showers, kitchen counters, stoves, fridges, washers.',
         'For each thing picture: what the piece in the middle is (kind), with a short label, or kind "none" if it is clutter, a wall, a person or not furniture.',
+        'If one room picture is really two rooms with no wall between them (a kitchen and a living room in one open space), give split: line "down" (a line from top to bottom) or "across" (left to right), at (0 to 1 of the picture\'s width for down, height for across), first (the name of the part left of or above the line), second (the other part). Otherwise line "none".',
         'Answer for every picture, with the ids given.',
+        ...(notes.trim() ? ['', 'What the family says about this home (always true, it overrides what the pictures seem to show):', notes.trim()] : []),
       ].join('\n')
       const model = hubConfig().assistant.defaultModel || 'gpt-6-luna'
       const args = [...codex[1], 'exec', '--ignore-user-config', '--disable', 'apps', '--disable', 'goals', '--skip-git-repo-check', '-m', model, '-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"',
@@ -375,18 +383,49 @@ export function create({ here }) {
     // Changes to the model by name, for the Assistant: { rooms: [{ id, name?, floor? }], objects: [{ id, kind?, label?, turn?, at?, size? } | { id, remove: true } | a new one], walls: [{ id, remove: true } | { id?, a, b }] }
     if (p === '/api/house/model' && req.method === 'POST') {
       const b = await readBody(req), cur = plan()
+      if (!cur.model && typeof b.notes === 'string') { const clean = cleanPlan({ ...cur, notes: b.notes }); write(PLAN, clean); return send(res, 200, { ok: true, changed: ['notes'] }), true }
       if (!cur.model) return send(res, 409, { error: 'There’s no model yet: open the House tab with a scan added and choose Make model.' }), true
       const m = structuredClone(cur.model), changed = []
+      const nextId = (list, p) => { let n = list.length + 1; while (list.some(y => y.id === `${p}${n}`)) n++; return `${p}${n}` }
       for (const r of Array.isArray(b.rooms) ? b.rooms : []) {
         const x = m.rooms.find(y => y.id === r?.id)
         if (!x) continue
-        if (typeof r.name === 'string') x.name = str(r.name, 40)
+        if (typeof r.name === 'string') { x.name = str(r.name, 40); if (r.auto === true) x.auto = true; else delete x.auto }
         if (MFLOORS.has(r.floor)) x.floor = r.floor
         if (r.walls === null || r.walls === '') delete x.walls; else if (HEX.test(r.walls)) x.walls = r.walls.toLowerCase()
         changed.push(x.id)
       }
       if (b.style && typeof b.style === 'object') { m.style = cleanStyle({ ...m.style, ...b.style }); changed.push('style') }
-      const nextId = (list, p) => { let n = list.length + 1; while (list.some(y => y.id === `${p}${n}`)) n++; return `${p}${n}` }
+      // One room into two along a straight line (an open-plan kitchen and living room): axis u or v, at a position in the
+      // model's frame; the part before the line keeps the room (named first), the part after is a new room (second).
+      for (const sp of Array.isArray(b.splits) ? b.splits.slice(0, 10) : []) {
+        const idx = m.rooms.findIndex(r => r.id === sp?.room), at = Number(sp?.at)
+        if (idx < 0 || !['u', 'v'].includes(sp.axis) || !Number.isFinite(at)) continue
+        const r = m.rooms[idx], g = m.grids?.[r.level ?? 0]
+        if (!g?.w) continue
+        const cells = []
+        let k = 0
+        for (let j = 0; j + 1 < g.rle.length; j += 2) { for (let n = 0; n < g.rle[j + 1]; n++) cells.push(g.rle[j]); k += g.rle[j + 1] }
+        const me = idx + 1, newIdx = m.rooms.length + 1, part = [[0, 0, 0], [0, 0, 0]]
+        for (let i = 0; i < cells.length; i++) {
+          if (cells[i] !== me) continue
+          const x = i % g.w, y = (i - x) / g.w, u = g.x0 + (x + 0.5) * g.cell, v = g.z0 + (y + 0.5) * g.cell
+          const after = (sp.axis === 'u' ? u : v) >= at
+          if (after) cells[i] = newIdx
+          const pp = part[after ? 1 : 0]; pp[0]++; pp[1] += u; pp[2] += v
+        }
+        if (part[0][0] < 10 || part[1][0] < 10) continue // under 0.1 m² on a side: not a split
+        const rle2 = []
+        for (let i = 0; i < cells.length;) { let j = i; while (j < cells.length && cells[j] === cells[i]) j++; rle2.push(cells[i], j - i); i = j }
+        g.rle = rle2
+        const area = n => Math.round(n * g.cell * g.cell * 10) / 10, mid = pp => [Math.round(pp[1] / pp[0] * 100) / 100, Math.round(pp[2] / pp[0] * 100) / 100]
+        if (typeof sp.first === 'string' && sp.first.trim()) { r.name = str(sp.first, 40); if (sp.auto !== true) delete r.auto; else r.auto = true }
+        r.area = area(part[0][0]); r.at = mid(part[0])
+        const id = nextId(m.rooms, 'r')
+        m.rooms.push({ id, level: r.level ?? 0, name: str(sp.second, 40), ...(sp.auto === true ? { auto: true } : {}), floor: MFLOORS.has(sp.floor) ? sp.floor : r.floor, at: mid(part[1]), area: area(part[1][0]) })
+        changed.push(r.id, id)
+      }
+
       for (const o of Array.isArray(b.objects) ? b.objects : []) {
         const x = m.objects.find(y => y.id === o?.id)
         if (x && o.remove) { m.objects = m.objects.filter(y => y !== x); changed.push(x.id); continue }
@@ -411,7 +450,9 @@ export function create({ here }) {
         const pin = { id: mine?.id || `pin-${x.id}`, label: str(o.label ?? x.label ?? mine?.label, 60) || mine?.label || '', kind: link.kind, target: String(link.target || ''), room: roomAt(m, x.at, x.level), pos: topOf(m, x), obj: x.id }
         pins = mine ? pins.map(p => (p === mine ? pin : p)) : [...pins, pin]
       }
-      const clean = cleanPlan({ ...cur, pins, model: { ...m, at: Date.now() } })
+      const notes = typeof b.notes === 'string' ? b.notes : cur.notes
+      if (typeof b.notes === 'string') changed.push('notes')
+      const clean = cleanPlan({ ...cur, pins, notes, model: { ...m, at: Date.now() } })
       const lost = pins.filter(p => !clean.pins.some(q => q.id === p.id)).length
       if (lost) return send(res, 400, { error: 'That link isn’t right: a Home Assistant entity looks like light.kitchen; a network device is its hardware address.' }), true
       write(PLAN, clean)
