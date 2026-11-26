@@ -2126,7 +2126,7 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
     for (const el of confirmCards(id)) el.querySelectorAll('button').forEach(b => { b.disabled = true })
     let out = {}
     try {
-      const r = await hubFetch(`/api/${['agent', 'connections'].includes(c.via) ? c.via : 'browser'}/confirm/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub': '1' }, body: JSON.stringify({ allow }) })
+      const r = await hubFetch(`/api/${['agent', 'connections', 'vaults'].includes(c.via) ? c.via : 'browser'}/confirm/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub': '1' }, body: JSON.stringify({ allow }) })
       if (!r.ok) return settleConfirm(id, 'This ask has run out. Ask again if you still want it.')
       out = await r.json().catch(() => ({}))
     } catch { return settleConfirm(id, 'Couldn’t reach the hub, so nothing happened. Ask again.') }
