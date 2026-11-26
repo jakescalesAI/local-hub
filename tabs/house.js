@@ -362,7 +362,7 @@
         const hit = x >= 0 && y >= 0 && x < M.grid.w && y < M.grid.h ? M.rooms[lab[y * M.grid.w + x] - 1] : null
         if (hit && !hit.name) hit.name = r.name
       }
-      for (const r of M.rooms) if (/bath|shower|toilet|wc|laundry/i.test(r.name || MOD.guessName(M, r))) r.floor = 'tile'
+      for (const r of M.rooms) if (/bath|shower|toilet|wc|laundry|kitchen|utility|mud/i.test(r.name || MOD.guessName(M, r))) r.floor = 'tile'
       for (const p of S.plan.pins) {
         if (!p.obj) continue
         const [u, v] = toModel(M, { x: p.pos[0], z: p.pos[2] })

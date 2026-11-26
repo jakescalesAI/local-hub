@@ -241,22 +241,69 @@ function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
     }
     return len >= 0.9 && same / n < 0.7
   })
-  // Rooms snapped to the walls: the walls' lines cut the floor into rectangles, and each rectangle goes to whichever
-  // room has most of it (or to outside), so rooms are clean shapes that end at their walls.
-  const cuts = (vals, max) => [...new Set([0, max, ...vals.map(v => Math.max(0, Math.min(max, Math.round(v))))])].sort((a, b) => a - b)
-  const xs = cuts(walls.filter(wl => Math.abs(wl.b[0] - wl.a[0]) < Math.abs(wl.b[1] - wl.a[1])).map(wl => (wl.a[0] - u0) / ROOM_CELL), w)
-  const zs = cuts(walls.filter(wl => Math.abs(wl.b[0] - wl.a[0]) >= Math.abs(wl.b[1] - wl.a[1])).map(wl => (wl.a[1] - v0) / ROOM_CELL), h)
-  const snapped = new Int32Array(w * h)
-  for (let a = 0; a + 1 < xs.length; a++) for (let b = 0; b + 1 < zs.length; b++) {
-    const count = new Map()
-    let n = 0
-    for (let y = zs[b]; y < zs[b + 1]; y++) for (let x = xs[a]; x < xs[a + 1]; x++) { n++; const l = label[y * w + x]; if (l) count.set(l, (count.get(l) || 0) + 1) }
-    let best = 0, bc = 0
-    for (const [l, c] of count) if (c > bc) { bc = c; best = l }
-    if (!best || bc < n * 0.4) continue
-    for (let y = zs[b]; y < zs[b + 1]; y++) for (let x = xs[a]; x < xs[a + 1]; x++) snapped[y * w + x] = best
+  // Rooms from the walls: the walls' lines cut the floor into rectangles; two rectangles side by side are one room when
+  // the line between them is mostly open (no wall, or a wide opening), and two rooms when a wall covers most of it, so a
+  // doorway keeps rooms apart. Rectangles mostly outside what was seen are outside.
+  const cuts = (vals, max) => [...new Set([0, max, ...vals.map(v => Math.max(0, Math.min(max, Math.round(v))))])].sort((p, q) => p - q)
+  const vWalls = walls.filter(wl => Math.abs(wl.b[0] - wl.a[0]) < Math.abs(wl.b[1] - wl.a[1])), uWalls = walls.filter(wl => !vWalls.includes(wl))
+  const xs = cuts(vWalls.map(wl => (wl.a[0] - u0) / ROOM_CELL), w), zs = cuts(uWalls.map(wl => (wl.a[1] - v0) / ROOM_CELL), h)
+  const nx = xs.length - 1, nz = zs.length - 1, P = new Int32Array(nx * nz).fill(-1), size = new Float64Array(nx * nz)
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    let n = 0, seen = 0
+    for (let y = zs[j]; y < zs[j + 1]; y++) for (let x = xs[i]; x < xs[i + 1]; x++) { n++; if (inside[y * w + x]) seen++ }
+    if (n && seen >= n * 0.45) { P[j * nx + i] = j * nx + i; size[j * nx + i] = n * ROOM_CELL * ROOM_CELL }
   }
-  label.set(snapped)
+  const find = c => { while (P[c] !== c) { P[c] = P[P[c]]; c = P[c] } return c }
+  const join = (p, q) => { p = find(p); q = find(q); if (p !== q) { P[q] = p; size[p] += size[q] } }
+  // How much of a line (at fixed coordinate `at`, from lo to hi) has a wall on it.
+  const covered = (list, k, at, lo, hi) => {
+    const j = 1 - k, spans = []
+    for (const wl of list) if (Math.abs(wl.a[k] - at) < 0.13) { const p = Math.max(lo, Math.min(wl.a[j], wl.b[j])), q = Math.min(hi, Math.max(wl.a[j], wl.b[j])); if (q > p) spans.push([p, q]) }
+    spans.sort((p, q) => p[0] - q[0])
+    let sum = 0, end = lo
+    for (const [p, q] of spans) { if (q > end) { sum += q - Math.max(p, end); end = q } }
+    return sum / Math.max(1e-6, hi - lo)
+  }
+  const edges = []
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const c = j * nx + i
+    if (P[c] < 0) continue
+    if (i + 1 < nx && P[c + 1] >= 0) edges.push([c, c + 1, covered(vWalls, 0, u0 + xs[i + 1] * ROOM_CELL, v0 + zs[j] * ROOM_CELL, v0 + zs[j + 1] * ROOM_CELL), (zs[j + 1] - zs[j]) * ROOM_CELL])
+    if (j + 1 < nz && P[c + nx] >= 0) edges.push([c, c + nx, covered(uWalls, 1, v0 + zs[j + 1] * ROOM_CELL, u0 + xs[i] * ROOM_CELL, u0 + xs[i + 1] * ROOM_CELL), (xs[i + 1] - xs[i]) * ROOM_CELL])
+  }
+  for (const [p, q, cov] of edges) if (cov < 0.4) join(p, q)
+  // A piece under 2 m² on its own is a nook of the room it opens most onto.
+  for (let pass = 0; pass < 3; pass++) {
+    const open = new Map()
+    for (const [p, q, cov, len] of edges) {
+      const rp = find(p), rq = find(q)
+      if (rp === rq) continue
+      for (const [x, y] of [[rp, rq], [rq, rp]]) if (size[x] < 2) { const o = (1 - cov) * len; if (!open.has(x) || open.get(x)[1] < o) open.set(x, [y, o]) }
+    }
+    if (!open.size) break
+    for (const [x, [y]] of open) if (find(x) !== find(y)) join(y, x)
+  }
+  const region = new Map()
+  label.fill(0)
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const c = j * nx + i
+    if (P[c] < 0) continue
+    const r = find(c)
+    if (!region.has(r)) region.set(r, region.size + 1)
+    const l = region.get(r)
+    for (let y = zs[j]; y < zs[j + 1]; y++) for (let x = xs[i]; x < xs[i + 1]; x++) label[y * w + x] = l
+  }
+  // The label spot: furthest from the room's own edges.
+  dist.fill(-1)
+  const dq = []
+  for (let i = 0; i < w * h; i++) {
+    const x = i % w, y = (i - x) / w, l = label[i]
+    if (!l || x === 0 || y === 0 || x === w - 1 || y === h - 1 || label[i - 1] !== l || label[i + 1] !== l || label[i - w] !== l || label[i + w] !== l) { dist[i] = 0; dq.push(i) }
+  }
+  for (let qi = 0; qi < dq.length; qi++) {
+    const i = dq[qi], x = i % w, y = (i - x) / w
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && dist[j] < 0) { dist[j] = dist[i] + 1; dq.push(j) }
+  }
   // Number the rooms that are left 1..n, biggest first, and describe each.
   const area = new Map(), su = new Map(), sv = new Map()
   for (let i = 0; i < w * h; i++) { const l = label[i]; if (!l) continue; area.set(l, (area.get(l) || 0) + 1); su.set(l, (su.get(l) || 0) + (i % w)); sv.set(l, (sv.get(l) || 0) + Math.floor(i / w)) }
@@ -441,7 +488,8 @@ export function build(THREE, M, { night = false } = {}) {
     const pos = [], uv = []
     for (const [a, b, c, d] of list) {
       pos.push(a, 0, b, a, 0, d, c, 0, d, a, 0, b, c, 0, d, c, 0, b)
-      uv.push(a, b, a, d, c, d, a, b, c, d, c, b)
+      // Planks run the other way in every other room, so where one room ends and the next begins reads at a glance.
+      if (i % 2) uv.push(b, a, d, a, d, c, b, a, d, c, b, c); else uv.push(a, b, a, d, c, d, a, b, c, d, c, b)
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
