@@ -12,7 +12,7 @@
 //     objects: [{ id, kind, at: [u, v], size: [w, d, h], turn }] }   kind: one of KINDS
 // The model's frame (u, v) is the world turned so the walls run along the axes: world x = u·cos a − v·sin a, z = u·sin a + v·cos a.
 
-export const KINDS = ['sofa', 'bed', 'table', 'desk', 'chair', 'counter', 'cabinet', 'shelf', 'tv', 'fridge', 'toilet', 'bath', 'sink', 'plant', 'lamp', 'stairs', 'box']
+export const KINDS = ['sofa', 'sectional', 'armchair', 'bed', 'table', 'coffeetable', 'desk', 'chair', 'stool', 'counter', 'stove', 'sink', 'fridge', 'cabinet', 'dresser', 'nightstand', 'shelf', 'tv', 'monitor', 'speaker', 'toilet', 'bath', 'shower', 'basin', 'washer', 'dryer', 'plant', 'lamp', 'rug', 'stairs', 'box']
 export const FLOORS = ['wood', 'tile', 'stone', 'carpet', 'concrete']
 
 const CELL = 0.05 // the grid the scan is read on, in metres
@@ -515,16 +515,90 @@ export function build(THREE, M, { night = false } = {}) {
     g.add(box)
   }
 
-  // Furniture.
+  // Furniture: a box sketch at once, swapped for the real model from the kit when it has loaded.
   for (const o of M.objects || []) {
-    const f = furniture(THREE, o, mat)
-    f.position.set(o.at[0], 0, o.at[1])
-    f.rotation.y = -(o.turn || 0) * Math.PI / 2
-    f.traverse(c => { if (c.isMesh) shade(c) })
-    f.userData.object = o.id
-    g.add(f)
+    const holder = new THREE.Group()
+    holder.position.set(o.at[0], 0, o.at[1])
+    holder.userData.object = o.id
+    const sketch = furniture(THREE, o, mat)
+    sketch.rotation.y = -(o.turn || 0) * Math.PI / 2
+    sketch.traverse(c => { if (c.isMesh) shade(c) })
+    holder.add(sketch)
+    g.add(holder)
+    kitPiece(THREE, o).then(m => {
+      if (!m) return
+      m.traverse(c => { if (c.isMesh) shade(c) })
+      holder.remove(sketch)
+      holder.add(m)
+    }).catch(() => {})
   }
   return g
+}
+
+// ---------- furniture models (vendor/furniture: Kenney's Furniture Kit, CC0) ----------
+// Which model each kind is drawn with; some depend on the measured size.
+const KIT = {
+  sofa: o => (Math.max(o.size[0], o.size[1]) > 2.4 ? 'loungeSofaLong' : 'loungeSofa'), sectional: 'loungeSofaCorner', armchair: 'loungeChair',
+  bed: o => (Math.min(o.size[0], o.size[1]) < 1.25 ? 'bedSingle' : 'bedDouble'),
+  table: o => (Math.abs(o.size[0] - o.size[1]) < 0.15 && o.size[0] < 1.4 ? 'tableRound' : 'table'), coffeetable: 'tableCoffee', desk: 'desk',
+  chair: 'chair', stool: 'stoolBar', counter: 'kitchenCabinetDrawer', stove: 'kitchenStove', sink: 'kitchenSink', fridge: 'kitchenFridgeLarge',
+  cabinet: 'bookcaseClosedDoors', dresser: 'bookcaseClosedWide', nightstand: 'sideTableDrawers', shelf: 'bookcaseOpen',
+  tv: 'televisionModern', monitor: 'computerScreen', speaker: 'speaker', toilet: 'toilet', bath: 'bathtub', shower: 'shower', basin: 'bathroomSink',
+  washer: 'washer', dryer: 'dryer', plant: 'pottedPlant', lamp: 'lampRoundFloor', rug: 'rugRectangle', stairs: 'stairs', box: 'cardboardBoxClosed',
+}
+// Things that come in a row: a long counter is several cabinets side by side, not one stretched cabinet.
+const ROW = { counter: 0.6, shelf: 0.9, cabinet: 0.9 }
+const kitCache = new Map()
+let gltf = null
+function kitModel(name) {
+  if (!kitCache.has(name)) kitCache.set(name, (async () => {
+    gltf ||= import('/vendor/three/GLTFLoader.js').then(m => new m.GLTFLoader())
+    const scene = (await (await gltf).loadAsync(`/vendor/furniture/${name}.glb`)).scene
+    // Softer, matte materials so the kit sits in the same light as the walls.
+    scene.traverse(c => { if (c.isMesh) for (const m of [].concat(c.material)) { m.roughness = Math.max(0.6, m.roughness ?? 0.8); m.metalness = Math.min(0.15, m.metalness ?? 0) } })
+    return scene
+  })())
+  return kitCache.get(name)
+}
+// One piece fitted to its measured box: the model's longer side along the box's longer side, scaled to the footprint
+// and height (height kept within a third of the footprint's scale so nothing looks squashed), standing on the floor.
+async function kitPiece(THREE, o) {
+  const pick = KIT[o.kind]
+  if (!pick) return null
+  const name = typeof pick === 'function' ? pick(o) : pick
+  const src = await kitModel(name)
+  let [W, D, H] = o.size
+  const turn = o.turn || 0
+  const out = new THREE.Group()
+  // The kit's models face +z with their width along x. A piece measured longer along v than u is turned a quarter.
+  const along = W >= D, long = along ? W : D, deep = along ? D : W
+  const step = ROW[o.kind], n = step ? Math.max(1, Math.round(long / step)) : 1
+  const box = new THREE.Box3().setFromObject(src), sz = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3())
+  if (o.kind === 'tv') { H = Math.min(H, Math.max(0.5, long * 0.62)); }
+  for (let i = 0; i < n; i++) {
+    const m = src.clone(true)
+    const sx = long / n / sz.x, sz2 = deep / sz.z
+    let sy = H / sz.y
+    const flat = Math.sqrt(sx * sz2)
+    if (!['rug', 'stairs'].includes(o.kind)) sy = Math.min(flat * 1.6, Math.max(flat * 0.6, sy))
+    m.scale.set(sx, sy, sz2)
+    m.position.set(-mid.x * sx + (-long / 2 + (i + 0.5) * long / n), -box.min.y * sy, -mid.z * sz2)
+    out.add(m)
+  }
+  // A TV that isn't on the wall stands on a low unit.
+  if (o.kind === 'tv' && deep > 0.2) {
+    const unit = (await kitModel('cabinetTelevision')).clone(true), ub = new THREE.Box3().setFromObject(unit), us = ub.getSize(new THREE.Vector3())
+    const k = [long * 1.05 / us.x, 0.48 / us.y, deep / us.z]
+    unit.scale.set(...k)
+    unit.position.set(-ub.getCenter(new THREE.Vector3()).x * k[0], -ub.min.y * k[1], -ub.getCenter(new THREE.Vector3()).z * k[2])
+    for (const c of out.children) c.position.y += 0.48
+    out.add(unit)
+  }
+  const wrap = new THREE.Group()
+  wrap.add(out)
+  out.rotation.y = (along ? 0 : Math.PI / 2)
+  wrap.rotation.y = -turn * Math.PI / 2
+  return wrap
 }
 
 // A box with rounded edges (r in metres): cushions, mattresses, soft things.

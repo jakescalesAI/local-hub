@@ -8,6 +8,9 @@
 //   POST   /api/house/plan                { rooms, pins, names, erase, tidy, turn, model } the whole plan, checked and kept
 //   POST   /api/house/model               { rooms?, objects?, walls?, ... } changes to the model (the Assistant's way in)
 //   GET    /api/house/model.js            the page's model reader and drawer (house-model.js)
+//   POST   /api/house/identify            { rooms: [{ id, image }], objects: [{ id, image, size }] } pictures (JPEG data URLs)
+//                                         -> { rooms: [{ id, type, name, floor, things }], objects: [{ id, kind, label }] }
+//                                         what the Assistant's model sees in them (through Codex on the user's ChatGPT)
 //   GET    /api/house/devices             -> { devices: [{ ip, mac, name, kind, paired?, here? }] } what is on the home network
 //   GET    /api/house/live                -> { pins: { <id>: { on?, text, level? } } } what each pin's thing is doing now
 //   POST   /api/house/act                 { pin, action, value? } turns it on or off, plays or pauses, sets a temperature
@@ -20,7 +23,7 @@
 //   note        just a label
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import dns from 'node:dns/promises'
 import os from 'node:os'
 import { PORT } from './config.mjs'
@@ -40,6 +43,20 @@ export function formatOf(head) {
   if (/FBXHeaderExtension|; FBX \d/.test(b.toString('latin1'))) return 'fbx'
   return ''
 }
+// What the Assistant's model is asked to answer, exactly: every field there, nothing more.
+const ROOM_TYPES = ['living room', 'kitchen', 'dining room', 'bedroom', 'bathroom', 'office', 'hall', 'laundry', 'garage', 'stairs', 'closet', 'outside', 'other']
+const identifySchema = () => ({
+  type: 'object', additionalProperties: false, required: ['rooms', 'objects'],
+  properties: {
+    rooms: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'type', 'name', 'floor', 'things'], properties: {
+      id: { type: 'string' }, type: { type: 'string', enum: ROOM_TYPES }, name: { type: 'string' }, floor: { type: 'string', enum: ['wood', 'tile', 'stone', 'carpet', 'concrete'] },
+      things: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'label', 'x', 'y', 'w', 'h'], properties: {
+        kind: { type: 'string', enum: [...MKINDS_LIST] }, label: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } },
+    } } },
+    objects: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'kind', 'label'], properties: {
+      id: { type: 'string' }, kind: { type: 'string', enum: [...MKINDS_LIST, 'none'] }, label: { type: 'string' } } } },
+  },
+})
 const TYPES = { glb: 'model/gltf-binary', usdz: 'model/vnd.usdz+zip', fbx: 'application/octet-stream' }
 
 const str = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n)
@@ -47,7 +64,8 @@ const num = v => (Number.isFinite(+v) ? Math.round(+v * 1000) / 1000 : 0)
 const vec = v => (Array.isArray(v) && v.length === 3 ? v.map(num) : null)
 
 // The model of the home (house-model.js): walls, rooms and furniture, in its own frame. Only sane sizes and numbers.
-const MKINDS = new Set(['sofa', 'bed', 'table', 'desk', 'chair', 'counter', 'cabinet', 'shelf', 'tv', 'fridge', 'toilet', 'bath', 'sink', 'plant', 'lamp', 'stairs', 'box'])
+const MKINDS_LIST = ['sofa', 'sectional', 'armchair', 'bed', 'table', 'coffeetable', 'desk', 'chair', 'stool', 'counter', 'stove', 'sink', 'fridge', 'cabinet', 'dresser', 'nightstand', 'shelf', 'tv', 'monitor', 'speaker', 'toilet', 'bath', 'shower', 'basin', 'washer', 'dryer', 'plant', 'lamp', 'rug', 'stairs', 'box']
+const MKINDS = new Set(MKINDS_LIST)
 const MFLOORS = new Set(['wood', 'tile', 'stone', 'carpet', 'concrete'])
 const pt = v => (Array.isArray(v) && v.length === 2 && v.every(n => Number.isFinite(+n) && Math.abs(+n) < 1000) ? v.map(n => Math.round(+n * 100) / 100) : null)
 const MID = /^[a-z][a-z0-9-]{0,20}$/
@@ -227,6 +245,56 @@ export function create({ here }) {
     return { status: 400, body: { error: 'This pin has nothing to control.' } }
   }
 
+  // ---------- what is in the pictures: the Assistant's model, through Codex ----------
+  async function identify({ rooms = [], objects = [] } = {}) {
+    const { findCodex } = await import('./chat.mjs')
+    const { hubConfig } = await import('./config.mjs')
+    const codex = findCodex()
+    if (!codex) return { status: 409, body: { error: 'The Assistant isn’t set up with ChatGPT (Codex) on this computer, so pictures can’t be looked at.' } }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'house-id-'))
+    try {
+      const files = [], lines = []
+      const keep = (kind, id, url) => {
+        const m = /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(String(url || ''))
+        if (!m || !/^[a-z][a-z0-9-]{0,20}$/.test(String(id))) return false
+        const f = path.join(dir, `${kind}-${id}.${m[1] === 'png' ? 'png' : 'jpg'}`)
+        fs.writeFileSync(f, Buffer.from(m[2], 'base64'))
+        files.push(f)
+        return true
+      }
+      for (const r of rooms.slice(0, 30)) if (keep('room', r.id, r.image)) lines.push(`Picture ${files.length}: room ${r.id}, seen straight down from above with the ceiling cut away. It is ${Number(r.w) || '?'} m wide (left to right) and ${Number(r.d) || '?'} m deep (top to bottom).`)
+      for (const o of objects.slice(0, 60)) if (keep('thing', o.id, o.image)) lines.push(`Picture ${files.length}: thing ${o.id}, seen from above at an angle; the piece in the middle measures about ${(o.size || []).map(n => Number(n).toFixed(1)).join(' × ')} m (width × depth × height).`)
+      if (!files.length) return { status: 400, body: { error: 'No pictures came with that.' } }
+      const schema = path.join(dir, 'schema.json'), outFile = path.join(dir, 'out.json')
+      fs.writeFileSync(schema, JSON.stringify(identifySchema()))
+      const prompt = [
+        'These are pictures of a home from a phone LiDAR scan (textured, a little rough). Say what is in them.',
+        ...lines,
+        '',
+        'For each room picture: its type, a short name the family would use (like "Living room", "Kitchen", "Main bedroom", "Upstairs bathroom"), the floor (wood, tile, stone, carpet or concrete), and the furniture and appliances you can see as things, each with its kind, a short label, and its box in the picture as x, y (centre) and w, h, all from 0 to 1 of the picture\'s width and height. Include TVs (on a wall or a stand), beds, sofas, tables, toilets, baths, showers, kitchen counters, stoves, fridges, washers.',
+        'For each thing picture: what the piece in the middle is (kind), with a short label, or kind "none" if it is clutter, a wall, a person or not furniture.',
+        'Answer for every picture, with the ids given.',
+      ].join('\n')
+      const model = hubConfig().assistant.defaultModel || 'gpt-6-luna'
+      const args = [...codex[1], 'exec', '--ignore-user-config', '--disable', 'apps', '--disable', 'goals', '--skip-git-repo-check', '-m', model, '-c', 'approval_policy="never"', '-c', 'sandbox_mode="read-only"',
+        '--output-schema', schema, '-o', outFile, ...files.flatMap(f => ['-i', f]), '-']
+      const code = await new Promise(resolve => {
+        const proc = spawn(codex[0], args, { cwd: dir, windowsHide: true })
+        let err = ''
+        proc.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-10000) })
+        proc.stdout.on('data', () => {})
+        const t = setTimeout(() => { proc.kill(); resolve({ code: -1, err: 'It took too long.' }) }, 300e3)
+        proc.on('close', c => { clearTimeout(t); resolve({ code: c, err }) })
+        proc.on('error', e => { clearTimeout(t); resolve({ code: -1, err: e.message }) })
+        proc.stdin.end(prompt)
+      })
+      let out = null
+      try { out = JSON.parse(fs.readFileSync(outFile, 'utf8')) } catch {}
+      if (!out) return { status: 502, body: { error: /usage limit|rate limit/i.test(code.err) ? 'ChatGPT’s usage limit is reached for now; try again later.' : /log ?in|sign ?in|auth/i.test(code.err) ? 'The Assistant needs signing in to ChatGPT again (Settings › Assistant).' : 'The pictures couldn’t be looked at this time.' } }
+      return { status: 200, body: out }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }
+
   // ---------- the scan, streamed to disk ----------
   function saveScan(req, res, send) {
     const len = Number(req.headers['content-length'] || 0)
@@ -259,6 +327,13 @@ export function create({ here }) {
 
   return async function route(url, req, res, { send, readBody }) {
     const p = url.pathname
+    const fu = /^\/vendor\/furniture\/([A-Za-z0-9]+)\.glb$/.exec(p)
+    if (fu && req.method === 'GET') {
+      const f = path.join(here, 'vendor', 'furniture', `${fu[1]}.glb`)
+      if (!fs.existsSync(f)) return send(res, 404, { error: 'not found' }), true
+      res.writeHead(200, { 'content-type': 'model/gltf-binary', 'cache-control': 'public, max-age=604800' })
+      return void res.end(fs.readFileSync(f)) || true
+    }
     const v = /^\/vendor\/three\/([\w.]+\.js)$/.exec(p)
     if (v && VENDOR.has(v[1]) && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=604800' })
@@ -333,6 +408,7 @@ export function create({ here }) {
       return send(res, 200, { ok: true, changed, model: clean.model }), true
     }
     if (p === '/api/house/plan' && req.method === 'POST') { const clean = cleanPlan(await readBody(req)); write(PLAN, clean); return send(res, 200, { ok: true, plan: clean }), true }
+    if (p === '/api/house/identify' && req.method === 'POST') { const r = await identify(await readBody(req)); return send(res, r.status, r.body), true }
     if (p === '/api/house/devices' && req.method === 'GET') { const d = await devices(); return send(res, 200, { devices: d, paired: d.paired || [] }), true }
     if (p === '/api/house/live' && req.method === 'GET') return send(res, 200, await live()), true
     if (p === '/api/house/act' && req.method === 'POST') {

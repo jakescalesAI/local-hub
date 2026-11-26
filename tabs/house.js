@@ -93,7 +93,7 @@
   }
   const id = p => `${p}-${Math.random().toString(36).slice(2, 8)}`
   const KIND = { tv: 'TV', pc: 'This computer', ha: 'Home Assistant', device: 'On the network', note: 'Note' }
-  const THING = { sofa: 'Sofa', bed: 'Bed', table: 'Table', desk: 'Desk', chair: 'Chair', counter: 'Counter', cabinet: 'Cabinet', shelf: 'Shelves', tv: 'TV', fridge: 'Fridge', toilet: 'Toilet', bath: 'Bath', sink: 'Sink', plant: 'Plant', lamp: 'Lamp', stairs: 'Stairs', box: 'Something' }
+  const THING = { sofa: 'Sofa', sectional: 'Corner sofa', armchair: 'Armchair', bed: 'Bed', table: 'Table', coffeetable: 'Coffee table', desk: 'Desk', chair: 'Chair', stool: 'Bar stool', counter: 'Counter', stove: 'Stove', sink: 'Kitchen sink', fridge: 'Fridge', cabinet: 'Cabinet', dresser: 'Dresser', nightstand: 'Nightstand', shelf: 'Shelves', tv: 'TV', monitor: 'Monitor', speaker: 'Speaker', toilet: 'Toilet', bath: 'Bath', shower: 'Shower', basin: 'Basin', washer: 'Washer', dryer: 'Dryer', plant: 'Plant', lamp: 'Lamp', rug: 'Rug', stairs: 'Stairs', box: 'Something' }
   const FLOOR = { wood: 'Wood', tile: 'Tiles', stone: 'Stone', carpet: 'Carpet', concrete: 'Concrete' }
   const modelLook = () => S.look === 'model' && !!S.plan.model
   // The model is drawn light or dark: as its style says, or like the hub around it.
@@ -377,6 +377,114 @@
     S.making = false
     paint()
   }
+  // ---------- what things are, from pictures of the scans ----------
+  // Each room is photographed from straight above and each piece of furniture from above at an angle, from the textured
+  // scans with the ceiling cut away; the Assistant's model (ChatGPT, through the hub) says what each room is and what
+  // each piece is, and points out furniture the shapes alone missed (a TV on a wall, a toilet). Names given by hand stay.
+  const KIND_HEIGHT = { sofa: 0.85, sectional: 0.85, armchair: 0.85, bed: 0.6, table: 0.75, coffeetable: 0.45, desk: 0.75, chair: 0.9, stool: 0.75, counter: 0.92, stove: 0.92, sink: 0.92, fridge: 1.8, cabinet: 1.1, dresser: 1.0, nightstand: 0.55, shelf: 1.8, tv: 1.1, monitor: 0.45, speaker: 0.9, toilet: 0.8, bath: 0.6, shower: 2.0, basin: 0.9, washer: 0.9, dryer: 0.9, plant: 1.0, lamp: 1.5, rug: 0.02, stairs: 2.4, box: 0.5 }
+  function snapshot(cam, w, h) {
+    const { THREE, renderer, scene } = view
+    const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 })
+    const before = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha()
+    renderer.setRenderTarget(rt); renderer.setClearColor(0x8a8a8a, 1); renderer.clear()
+    renderer.render(scene, cam)
+    const px = new Uint8Array(w * h * 4)
+    renderer.readRenderTargetPixels(rt, 0, 0, w, h, px)
+    renderer.setRenderTarget(null); renderer.setClearColor(before, alpha)
+    rt.dispose()
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    const ctx = c.getContext('2d'), img = ctx.createImageData(w, h)
+    for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4)
+    ctx.putImageData(img, 0, 0)
+    return c.toDataURL('image/jpeg', 0.85)
+  }
+  async function identifyAll() {
+    const M = S.plan.model
+    if (!M || !view?.model || view.model.userData.sample) return
+    S.making = true; S.msg = ''; S.note = 'Taking pictures of each room and each piece of furniture…'; paint()
+    await new Promise(r => setTimeout(r, 30))
+    const { THREE } = view
+    const wasDrawn = view.drawn?.visible, wasModel = view.model.visible
+    // The scans, cut at 1.8 m over the model's floor, alone in the picture.
+    const cutPlane = [new THREE.Plane(new THREE.Vector3(0, -1, 0), M.floor + 1.8)]
+    const keepPlanes = []
+    view.model.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) { keepPlanes.push([m, m.clippingPlanes]); m.clippingPlanes = cutPlane; m.needsUpdate = true } })
+    if (view.drawn) view.drawn.visible = false
+    view.model.visible = true
+    const rooms = [], cams = {}, objects = []
+    try {
+      const lab = MOD.unrle(M.grid.rle, M.grid.w * M.grid.h), g = M.grid
+      const bounds = M.rooms.map(() => [Infinity, Infinity, -Infinity, -Infinity])
+      for (let i = 0; i < lab.length; i++) { const l = lab[i]; if (!l) continue; const x = i % g.w, y = (i - x) / g.w, b = bounds[l - 1]; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x + 1); b[3] = Math.max(b[3], y + 1) }
+      const c = Math.cos(M.angle), sn = Math.sin(M.angle)
+      M.rooms.forEach((r, i) => {
+        const b = bounds[i]
+        if (!Number.isFinite(b[0])) return
+        const u0 = g.x0 + b[0] * g.cell - 0.3, u1 = g.x0 + b[2] * g.cell + 0.3, v0 = g.z0 + b[1] * g.cell - 0.3, v1 = g.z0 + b[3] * g.cell + 0.3
+        const wu = u1 - u0, wv = v1 - v0, mid = toWorld(M, [(u0 + u1) / 2, (v0 + v1) / 2])
+        const cam = new THREE.OrthographicCamera(-wu / 2, wu / 2, wv / 2, -wv / 2, 0.1, 50)
+        cam.position.set(mid[0], M.floor + 6, mid[2])
+        cam.up.set(sn, 0, -c) // the model's −v is up in the picture, its u to the right
+        cam.lookAt(mid[0], M.floor, mid[2])
+        cam.updateMatrixWorld(); cam.updateProjectionMatrix()
+        const k = 640 / Math.max(wu, wv), pw = Math.max(64, Math.round(wu * k)), ph = Math.max(64, Math.round(wv * k))
+        rooms.push({ id: r.id, image: snapshot(cam, pw, ph), w: Math.round(wu * 10) / 10, d: Math.round(wv * 10) / 10 })
+        cams[r.id] = cam
+      })
+      for (const o of M.objects) {
+        const at = toWorld(M, o.at, o.size[2] / 2), size = Math.max(o.size[0], o.size[1], o.size[2])
+        const cam = new THREE.PerspectiveCamera(45, 1, 0.05, 60)
+        cam.position.set(...at).add(new THREE.Vector3(0.55, 1.0, 0.75).setLength(size * 1.3 + 1.2))
+        cam.lookAt(...at); cam.updateMatrixWorld(); cam.updateProjectionMatrix()
+        objects.push({ id: o.id, image: snapshot(cam, 384, 384), size: o.size })
+      }
+    } finally {
+      for (const [m, pl] of keepPlanes) { m.clippingPlanes = pl; m.needsUpdate = true }
+      if (view.drawn) view.drawn.visible = wasDrawn
+      view.model.visible = wasModel
+    }
+    S.note = `Asking the Assistant what is in ${rooms.length} rooms and ${objects.length} pieces of furniture… this takes a minute or two.`; paint()
+    const r = await api('/api/house/identify', { method: 'POST', body: JSON.stringify({ rooms, objects }) })
+    S.note = ''
+    if (r.status !== 200 || !r.body) { S.making = false; S.msg = r.body?.error || 'The pictures couldn’t be looked at.'; return paint() }
+    // What came back, as changes to the model.
+    const ch = { rooms: [], objects: [] }
+    for (const a of r.body.rooms || []) {
+      const room = M.rooms.find(x => x.id === a.id)
+      if (!room) continue
+      ch.rooms.push({ id: room.id, ...(room.name ? {} : { name: a.name || '' }), floor: a.floor })
+    }
+    const kept = []
+    for (const a of r.body.objects || []) {
+      const o = M.objects.find(x => x.id === a.id)
+      if (!o) continue
+      if (a.kind === 'none' && !S.plan.pins.some(p => p.obj === o.id)) ch.objects.push({ id: o.id, remove: true })
+      else if (a.kind !== 'none') { ch.objects.push({ id: o.id, kind: a.kind, ...(o.label ? {} : { label: a.label }) }); kept.push({ ...o, kind: a.kind }) }
+    }
+    for (const o of M.objects) if (!(r.body.objects || []).some(a => a.id === o.id)) kept.push(o)
+    // Things seen in the room pictures that the shapes missed: added where nothing is yet.
+    for (const a of r.body.rooms || []) {
+      const cam = cams[a.id]
+      if (!cam) continue
+      for (const t of a.things || []) {
+        if (!(t.w > 0) || !(t.h > 0) || t.kind === 'box') continue
+        const p = (x, y) => toModel(M, new THREE.Vector3(x * 2 - 1, -(y * 2 - 1), 0).unproject(cam))
+        const a0 = p(t.x - t.w / 2, t.y - t.h / 2), a1 = p(t.x + t.w / 2, t.y + t.h / 2), at = [(a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2]
+        const size = [Math.abs(a1[0] - a0[0]), Math.abs(a1[1] - a0[1])]
+        if (kept.some(o => Math.abs(o.at[0] - at[0]) < Math.max(0.5, o.size[0] / 2) && Math.abs(o.at[1] - at[1]) < Math.max(0.5, o.size[1] / 2))) continue
+        if (size[0] < 0.15 || size[1] < 0.05 || size[0] > 6 || size[1] > 6) continue
+        const o = { kind: t.kind, label: t.label, at: at.map(n => Math.round(n * 100) / 100), size: [...size.map(n => Math.round(Math.max(0.1, n) * 100) / 100), KIND_HEIGHT[t.kind] || 0.8] }
+        ch.objects.push(o); kept.push(o)
+      }
+    }
+    await changeModel(ch)
+    S.making = false
+    S.msg = ''
+    S.note = `Done: ${ch.rooms.length} rooms named, ${ch.objects.filter(o => o.id && !o.remove).length} pieces checked, ${ch.objects.filter(o => o.remove).length} removed, ${ch.objects.filter(o => !o.id).length} added. Edit anything that’s wrong.`
+    paint()
+    setTimeout(() => { S.note = ''; paint() }, 15000)
+  }
+
   // The model in the world: the model's frame turned by its angle.
   const toWorld = (M, at, y = 0) => { const c = Math.cos(M.angle), s = Math.sin(M.angle); return [at[0] * c - at[1] * s, M.floor + y, at[0] * s + at[1] * c] }
   const toModel = (M, p) => { const c = Math.cos(M.angle), s = Math.sin(M.angle); return [p.x * c + p.z * s, -p.x * s + p.z * c] }
@@ -593,7 +701,7 @@
       <label>Home Assistant entity (for a light, switch or thermostat)<input name="target" maxlength="120" value="${E(pl.target || '')}" placeholder="climate.hallway"></label>
       <label>In room<select name="room"><option value="">None</option>${roomsList().map(r => `<option value="${E(r.id)}">${E(r.name)}</option>`).join('')}</select></label>`}
       <div class="btns"><button type="button" class="hs-x" data-hscancel>Cancel</button><button class="hs-x go">Save</button></div></form>` : `<p class="hs-empty">Click the spot in the house where it is.</p><div class="btns" style="margin-top:10px;text-align:right"><button type="button" class="hs-x" data-hscancel>Cancel</button></div>`}</div>` : ''
-    const making = S.making ? '<div class="hs-note">Working on the scans… this can take a few seconds.</div>' : ''
+    const making = S.note ? `<div class="hs-note">${E(S.note)}</div>` : S.making ? '<div class="hs-note">Working on the scans… this can take a few seconds.</div>' : ''
     const rooms = M && modelLook()
       ? `<div class="hs-card"><h3>Rooms <em>${M.rooms.length || ''}</em></h3>${M.rooms.length ? `<div class="hs-chips">${M.rooms.map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}"${r.name ? '' : ' style="opacity:.7;font-style:italic"'}>${E(roomName(r) || 'Unnamed')}</button>`).join('')}</div>${S.edit ? '<p class="hs-empty" style="margin-top:10px">Click a room’s floor or a piece of furniture to name it or change it, or ask the Assistant (“the room with the bed is Jake’s room”).</p>' : M.rooms.some(r => !r.name) ? '<p class="hs-empty" style="margin-top:10px">Grey names are guesses: Edit and click a room to name it, or ask the Assistant.</p>' : ''}` : '<p class="hs-empty">No rooms found. Line the scans up, then Make model again.</p>'}</div>`
       : `<div class="hs-card"><h3>Rooms <em>${P.rooms.length || ''}</em></h3>${P.rooms.length ? `<div class="hs-chips">${P.rooms.map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}">${E(r.name)}</button>`).join('')}</div>` : `<p class="hs-empty">${S.scans.length ? 'Choose Make model to find the rooms in your scans, or Edit, then Name a room, and click inside it.' : 'None yet. Choose Edit, then Name a room, and click inside it.'}</p>`}</div>`
@@ -635,6 +743,7 @@
       + (real && !modelLook() ? `<button type="button" class="hs-b${S.roof ? ' on' : ''}" data-hsroof title="Show the ceiling, or look down into the rooms">Roof ${S.roof ? 'on' : 'off'}</button>` : '')
       + (S.edit ? `<button type="button" class="hs-b" data-hsplace="pin">Add a pin</button>` : '')
       + (S.edit && modelLook() ? `<button type="button" class="hs-b" data-hsplace="thing" title="Add something the scan missed, like a TV">Add a thing</button>` : '')
+      + (M && real && (S.edit || M.rooms.every(r => !r.name)) ? `<button type="button" class="hs-b" data-hsidentify${S.making ? ' disabled' : ''} title="The Assistant looks at pictures of the scans and names the rooms and furniture">Identify with AI</button>` : '')
       + (S.edit && !modelLook() ? `<button type="button" class="hs-b" data-hsplace="room">Name a room</button><button type="button" class="hs-b${S.erasing ? ' on' : ''}" data-hserase>Eraser</button>` : '')
       + (S.edit && S.erasing && !modelLook() ? `<label class="hs-b" style="display:flex;align-items:center;gap:8px">Size<input type="range" min="0.1" max="1.5" step="0.05" value="${S.brush}" data-hsbrush style="width:90px"></label><button type="button" class="hs-b" data-hsundo${(S.plan.erase || []).length ? '' : ' disabled'}>Undo</button><button type="button" class="hs-b" data-hsreset${(S.plan.erase || []).length ? '' : ' disabled'}>Show all</button>` : '')
       + (S.edit && real && !modelLook() ? '<button type="button" class="hs-b" data-hsturn title="Turn the scans a quarter turn if they lie on their side">Turn</button>' : '')
@@ -665,12 +774,13 @@
   document.addEventListener('click', e => {
     const root = e.target.closest?.('.hs')
     if (!root) return
-    const t = e.target.closest('[data-hsabove],[data-hslineup],[data-hslook],[data-hsmake],[data-hsmove],[data-hssquare],[data-hsscandel],[data-hsoturn],[data-hsodel],[data-hswdel],[data-hsunpick],[data-hsroof],[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
+    const t = e.target.closest('[data-hsidentify],[data-hsabove],[data-hslineup],[data-hslook],[data-hsmake],[data-hsmove],[data-hssquare],[data-hsscandel],[data-hsoturn],[data-hsodel],[data-hswdel],[data-hsunpick],[data-hsroof],[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
     if (!t) return
     if (t.matches('[data-hslook]')) { S.look = t.dataset.hslook; S.pick = null; S.erasing = false; drawModel(); fit(); return paint() }
     if (t.matches('[data-hsmake]')) return makeModel()
     if (t.matches('[data-hsmove]')) { const [sid, k, d] = t.dataset.hsmove.split(':'), s = S.scans.find(x => x.id === sid); if (s) moveScan(sid, { [k]: Math.round(((s[k] || 0) + Number(d)) * 1000) / 1000 }); return }
     if (t.matches('[data-hslineup]')) return lineUpAll()
+    if (t.matches('[data-hsidentify]')) return identifyAll()
     if (t.matches('[data-hsabove]')) { if (view) { if (view.camera.position.y - view.controls.target.y > view.camera.position.distanceTo(view.controls.target) * 0.98) fit(); else fromAbove() } return }
     if (t.matches('[data-hssquare]')) return squareUp(t.dataset.hssquare)
     if (t.matches('[data-hsscandel]')) {
