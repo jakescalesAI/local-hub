@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cleanDesk, realApp, START, MORE } from '../../desk.mjs'
-import { appName, pickNow, validClientId } from '../../music.mjs'
+import { appName, pickNow, validClientId, pcNow, songKey } from '../../music.mjs'
 import { actionOf, actionName, rowIds, remoteHTML, BUTTONS } from '../../tv/ui/remote.js'
 
 test('what Home can hold: web pages and Start menu programs, each once', () => {
@@ -23,6 +23,18 @@ test('the player shows what is playing, or the source that was picked', () => {
   assert.equal(pickNow('tv', [pc, sp]), null)
   assert.equal(appName('SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify'), 'Spotify')
   assert.ok(validClientId('a'.repeat(32)) && !validClientId('x'.repeat(32)) && !validClientId(''))
+})
+test("what this PC plays reads as a song, from a player or a site, and nothing playing is no song", () => {
+  const n = pcNow({ on: true, app: 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify', title: 'Song', artist: 'Band', playing: true, pos: 12.345, dur: 200, seek: true, art: 'x' }, 'k1')
+  assert.deepEqual([n.from, n.title, n.artist, n.app, n.playing, n.pos, n.dur, n.art], ['pc', 'Song', 'Band', 'Spotify', true, 12.35, 200, '/api/music/art/k1.jpg'])
+  assert.match(n.icon, /^\/api\/desk\/icon\?id=pc%3A/)
+  const web = pcNow({ on: true, app: 'chrome.exe', site: 'YouTube Music', title: 'Tune', playing: false }, '')
+  assert.equal(web.app, 'YouTube Music')
+  assert.match(web.icon, /site-icon\?url=https%3A%2F%2Fmusic\.youtube\.com/)
+  assert.equal(pcNow({ on: true, app: 'chrome.exe', site: 'Not a site', title: 'T' }, '').app, 'Chrome')
+  const none = pcNow({}, '')
+  assert.deepEqual([none.app, none.song, none.icon, none.playing], ['This PC', '', '', false])
+  assert.equal(songKey({ on: true, app: 'a', title: 't', artist: 'r', dur: 99.6 }), 'a|t|r|100')
 })
 test('the remote: arrows, OK and Back never change; a button can open an app', () => {
   for (const k of ['left', 'enter', 'back', 'hold']) assert.equal(actionOf(k, { [k]: 'none' }), k)
