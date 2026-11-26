@@ -1,9 +1,9 @@
 // House: a 3D scan of the home, its rooms, and pins that tie a place in it to something LocalHub can see and control.
 //
 //   GET    /api/house                     -> { scan: { name, size, at } | null, plan: { rooms, pins, names, erase, tidy } }
-//   PUT    /api/house/scan                <a .glb file> (x-name: its file name) keeps it as the house's scan
+//   PUT    /api/house/scan                <a .glb, .usdz or .fbx file> (x-name: its file name) keeps it as the house's scan
 //   DELETE /api/house/scan                forgets the scan (the rooms and pins stay)
-//   GET    /api/house/scan.glb            the scan
+//   GET    /api/house/scan.<glb|usdz|fbx> the scan, in the format it came in
 //   POST   /api/house/plan                { rooms, pins, names, erase, tidy } the whole plan, checked and kept
 //   GET    /api/house/devices             -> { devices: [{ ip, mac, name, kind, paired?, here? }] } what is on the home network
 //   GET    /api/house/live                -> { pins: { <id>: { on?, text, level? } } } what each pin's thing is doing now
@@ -26,7 +26,18 @@ const MAX_SCAN = 400 * 2 ** 20 // a whole house from a phone is usually 20-150 M
 const KINDS = new Set(['tv', 'pc', 'ha', 'device', 'note'])
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,40}$/
 const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/
-const VENDOR = new Set(['three.module.js', 'three.core.js', 'GLTFLoader.js', 'OrbitControls.js', 'BufferGeometryUtils.js', 'SkeletonUtils.js'])
+const VENDOR = new Set(['three.module.js', 'three.core.js', 'GLTFLoader.js', 'OrbitControls.js', 'BufferGeometryUtils.js', 'SkeletonUtils.js',
+  'USDLoader.js', 'USDAParser.js', 'USDCParser.js', 'USDComposer.js', 'FBXLoader.js', 'NURBSCurve.js', 'NURBSUtils.js', 'fflate.module.js'])
+// What a scan file is, from its first bytes: glTF binary, a USDZ (a zip), or FBX (binary or text).
+export function formatOf(head) {
+  const b = Buffer.from(head)
+  if (b.subarray(0, 4).toString('latin1') === 'glTF') return 'glb'
+  if (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) return 'usdz'
+  if (b.subarray(0, 18).toString('latin1') === 'Kaydara FBX Binary') return 'fbx'
+  if (/FBXHeaderExtension|; FBX \d/.test(b.toString('latin1'))) return 'fbx'
+  return ''
+}
+const TYPES = { glb: 'model/gltf-binary', usdz: 'model/vnd.usdz+zip', fbx: 'application/octet-stream' }
 
 const str = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n)
 const num = v => (Number.isFinite(+v) ? Math.round(+v * 1000) / 1000 : 0)
@@ -47,7 +58,9 @@ export function cleanPlan(p) {
   const erase = (Array.isArray(p?.erase) ? p.erase : []).slice(-500).map(e => ({ pos: vec(e?.pos), r: Math.min(2, Math.max(0.05, num(e?.r) || 0.4)) })).filter(e => e.pos)
   // Loose bits floating apart from the house (someone walking past) are hidden unless this is turned off.
   const tidy = p?.tidy !== false
-  return { rooms, pins, names, erase, tidy }
+  // Quarter turns about the left-right axis, for a scan that came in lying on its side.
+  const turn = [0, 1, 2, 3].includes(p?.turn) ? p.turn : 0
+  return { rooms, pins, names, erase, tidy, turn }
 }
 
 /** Windows' and Linux's neighbour tables -> [{ ip, mac }] for the home network's own addresses. */
@@ -66,12 +79,14 @@ export function parseNeighbours(text) {
 
 export function create({ here }) {
   const DIR = path.join(here, 'data', 'house')
-  const SCAN = path.join(DIR, 'scan.glb'), META = path.join(DIR, 'scan.json'), PLAN = path.join(DIR, 'plan.json')
+  const META = path.join(DIR, 'scan.json'), PLAN = path.join(DIR, 'plan.json')
+  const fileOf = f => path.join(DIR, `scan.${f}`)
+  const current = () => ['glb', 'usdz', 'fbx'].find(f => fs.existsSync(fileOf(f))) || ''
   fs.mkdirSync(DIR, { recursive: true })
   const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return d } }
   const write = (f, v) => { const t = `${f}.tmp`; fs.writeFileSync(t, JSON.stringify(v, null, 2)); fs.renameSync(t, f) }
   const plan = () => cleanPlan(read(PLAN, {}))
-  const scan = () => (fs.existsSync(SCAN) ? read(META, null) || { name: 'scan.glb', size: fs.statSync(SCAN).size, at: fs.statSync(SCAN).mtimeMs } : null)
+  const scan = () => { const f = current(); if (!f) return null; const st = fs.statSync(fileOf(f)); return { name: `scan.${f}`, size: st.size, at: st.mtimeMs, ...read(META, {}), format: f } }
   const hub = async (p, init = {}) => {
     const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { ...init, headers: { 'x-hub': '1', 'content-type': 'application/json', ...(init.headers || {}) }, signal: AbortSignal.timeout(10e3) })
     let body = null
@@ -158,20 +173,22 @@ export function create({ here }) {
   function saveScan(req, res, send) {
     const len = Number(req.headers['content-length'] || 0)
     if (len > MAX_SCAN) return send(res, 413, { error: `That scan is ${Math.round(len / 2 ** 20)} MB; the most is ${MAX_SCAN / 2 ** 20} MB. Export a lighter one (fewer triangles or smaller textures).` })
-    const tmp = `${SCAN}.part`, out = fs.createWriteStream(tmp)
+    const tmp = path.join(DIR, 'scan.part'), out = fs.createWriteStream(tmp)
     let size = 0, head = Buffer.alloc(0), failed = ''
     req.on('data', c => {
       if (failed) return
       size += c.length
-      if (head.length < 4) head = Buffer.concat([head, c]).subarray(0, 4)
+      if (head.length < 400) head = Buffer.concat([head, c]).subarray(0, 400)
       if (size > MAX_SCAN) { failed = 'too big'; req.destroy(); out.destroy() }
     })
     req.pipe(out)
     out.on('finish', () => {
       if (failed) return
-      if (head.toString('latin1') !== 'glTF') { fs.rmSync(tmp, { force: true }); return send(res, 400, { error: 'That isn’t a .glb file. Export the scan as GLB (glTF binary) and add it again.' }) }
-      fs.renameSync(tmp, SCAN)
-      const meta = { name: str(decodeURIComponent(req.headers['x-name'] || 'scan.glb'), 120), size, at: Date.now() }
+      const format = formatOf(head)
+      if (!format) { fs.rmSync(tmp, { force: true }); return send(res, 400, { error: 'That isn’t a scan LocalHub can show. Export it as GLB, USDZ or FBX and add it again.' }) }
+      for (const f of ['glb', 'usdz', 'fbx']) fs.rmSync(fileOf(f), { force: true })
+      fs.renameSync(tmp, fileOf(format))
+      const meta = { name: str(decodeURIComponent(req.headers['x-name'] || `scan.${format}`), 120), size, at: Date.now(), format }
       write(META, meta)
       send(res, 200, { ok: true, scan: meta })
     })
@@ -189,11 +206,12 @@ export function create({ here }) {
     if (!p.startsWith('/api/house')) return false
     if (p === '/api/house' && req.method === 'GET') return send(res, 200, { scan: scan(), plan: plan() }), true
     if (p === '/api/house/scan' && req.method === 'PUT') return saveScan(req, res, send), true
-    if (p === '/api/house/scan' && req.method === 'DELETE') { fs.rmSync(SCAN, { force: true }); fs.rmSync(META, { force: true }); return send(res, 200, { ok: true }), true }
-    if (p === '/api/house/scan.glb' && req.method === 'GET') {
-      if (!fs.existsSync(SCAN)) return send(res, 404, { error: 'No scan yet.' }), true
-      res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': fs.statSync(SCAN).size, 'cache-control': 'no-cache' })
-      fs.createReadStream(SCAN).pipe(res)
+    if (p === '/api/house/scan' && req.method === 'DELETE') { for (const f of ['glb', 'usdz', 'fbx']) fs.rmSync(fileOf(f), { force: true }); fs.rmSync(META, { force: true }); return send(res, 200, { ok: true }), true }
+    const sf = /^\/api\/house\/scan\.(glb|usdz|fbx)$/.exec(p)
+    if (sf && req.method === 'GET') {
+      if (current() !== sf[1]) return send(res, 404, { error: 'No scan in that format.' }), true
+      res.writeHead(200, { 'content-type': TYPES[sf[1]], 'content-length': fs.statSync(fileOf(sf[1])).size, 'cache-control': 'no-cache' })
+      fs.createReadStream(fileOf(sf[1])).pipe(res)
       return true
     }
     if (p === '/api/house/plan' && req.method === 'POST') { const clean = cleanPlan(await readBody(req)); write(PLAN, clean); return send(res, 200, { ok: true, plan: clean }), true }

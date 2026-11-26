@@ -114,8 +114,11 @@
     let model
     if (S.scan) {
       try {
-        const { GLTFLoader } = await import('/vendor/three/GLTFLoader.js')
-        model = (await new GLTFLoader().loadAsync(`/api/house/scan.glb?t=${S.scan.at}`)).scene
+        const f = S.scan.format || 'glb', url = `/api/house/scan.${f}?t=${S.scan.at}`
+        if (f === 'usdz') { const { USDLoader } = await import('/vendor/three/USDLoader.js'); model = await new USDLoader().loadAsync(url) }
+        else if (f === 'fbx') { const { FBXLoader } = await import('/vendor/three/FBXLoader.js'); model = await new FBXLoader().loadAsync(url) }
+        else { const { GLTFLoader } = await import('/vendor/three/GLTFLoader.js'); model = (await new GLTFLoader().loadAsync(url)).scene }
+        model = upright(THREE, model)
       } catch (e) { S.msg = `The scan couldn’t be shown: ${e.message}`; model = sampleHouse(THREE) }
     } else model = sampleHouse(THREE)
     scene.add(model)
@@ -130,6 +133,20 @@
     view.camera.near = r / 200; view.camera.far = r * 30; view.camera.updateProjectionMatrix()
   }
 
+  // Every scan as metres with up being up: FBX often comes in centimetres; USD can have Z as up. A house is wider than it
+  // is tall, so a scan that is tallest the "wrong" way is stood up; Turn in Edit fixes any that this guesses wrong.
+  function upright(THREE, inner) {
+    const g = new THREE.Group()
+    g.add(inner)
+    // Scans don't agree on which way their faces point: both sides show, so no floor goes missing from above.
+    inner.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material || [])) m.side = THREE.DoubleSide })
+    let box = new THREE.Box3().setFromObject(inner), size = box.getSize(new THREE.Vector3())
+    if (Math.max(size.x, size.y, size.z) > 150) { inner.scale.multiplyScalar(0.01); box = new THREE.Box3().setFromObject(inner); size = box.getSize(new THREE.Vector3()) }
+    const guess = size.y > 4 && size.y > size.z * 1.5 ? 3 : 0
+    const turn = (S.plan.turn || 0) || guess
+    inner.rotation.x = -turn * Math.PI / 2
+    return g
+  }
   // A simple house to try everything on before a scan is added: three rooms, a hall, furniture blocks.
   function sampleHouse(THREE) {
     const g = new THREE.Group(), floor = new THREE.MeshStandardMaterial({ color: 0x3a3f4b, roughness: .9 }), wall = new THREE.MeshStandardMaterial({ color: 0xd9dbe0, roughness: .8, transparent: true, opacity: .55 }), wood = new THREE.MeshStandardMaterial({ color: 0x8a6a4c }), dark = new THREE.MeshStandardMaterial({ color: 0x1c1d22 })
@@ -316,9 +333,10 @@
     + `<button type="button" class="hs-b${S.edit ? ' on' : ''}" data-hsedit>${S.edit ? 'Done' : 'Edit'}</button>`
     + (S.edit ? `<button type="button" class="hs-b" data-hsplace="room">Name a room</button><button type="button" class="hs-b" data-hsplace="pin">Add a pin</button><button type="button" class="hs-b${S.erasing ? ' on' : ''}" data-hserase>Eraser</button>` : '')
     + (S.edit && S.erasing ? `<label class="hs-b" style="display:flex;align-items:center;gap:8px">Size<input type="range" min="0.1" max="1.5" step="0.05" value="${S.brush}" data-hsbrush style="width:90px"></label><button type="button" class="hs-b" data-hsundo${(S.plan.erase || []).length ? '' : ' disabled'}>Undo</button><button type="button" class="hs-b" data-hsreset${(S.plan.erase || []).length ? '' : ' disabled'}>Show all</button>` : '')
+    + (S.edit && S.scan ? '<button type="button" class="hs-b" data-hsturn title="Turn the scan a quarter turn if it lies on its side">Turn</button>' : '')
     + (S.edit && S.scan ? `<button type="button" class="hs-b${S.plan.tidy !== false ? ' on' : ''}" data-hstidy title="Hide loose bits that float apart from the house, like someone walking past">Tidy ${S.plan.tidy !== false ? 'on' : 'off'}</button>` : '')
-    + `<span class="hs-tag">${S.scan ? `${E(S.scan.name)} · ${Math.round(S.scan.size / 2 ** 20)} MB${S.hidden ? ` · ${S.hidden.toLocaleString()} bits hidden` : ''}` : 'Sample house: add your own scan (.glb)'}</span>`
-    + '<input type="file" accept=".glb,model/gltf-binary" hidden data-hsfile>'
+    + `<span class="hs-tag">${S.scan ? `${E(S.scan.name)} · ${Math.round(S.scan.size / 2 ** 20)} MB${S.hidden ? ` · ${S.hidden.toLocaleString()} bits hidden` : ''}` : 'Sample house: add your own scan (.glb, .usdz or .fbx)'}</span>`
+    + '<input type="file" accept=".glb,.usdz,.fbx,model/gltf-binary,model/vnd.usdz+zip" hidden data-hsfile>'
 
   async function upload(file) {
     if (!file) return
@@ -336,8 +354,9 @@
   document.addEventListener('click', e => {
     const root = e.target.closest?.('.hs')
     if (!root) return
-    const t = e.target.closest('[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
+    const t = e.target.closest('[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
     if (!t) return
+    if (t.matches('[data-hsturn]')) { S.plan.turn = ((S.plan.turn || 0) + 1) % 4; return savePlan().then(() => view && showModel()).then(paint) }
     if (t.matches('[data-hserase]')) { S.erasing = !S.erasing; S.placing = null; return paint() }
     if (t.matches('[data-hsundo]')) { S.plan.erase = (S.plan.erase || []).slice(0, -1); cleanup(); return savePlan() }
     if (t.matches('[data-hsreset]')) { S.plan.erase = []; cleanup(); return savePlan() }
