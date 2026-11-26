@@ -20,6 +20,7 @@
 //   tv          the TV running LocalHub (on / off)          pc       this computer (its music: play / pause)
 //   ha          a Home Assistant entity (light, switch, climate, sensor), through Connections, so the token stays there
 //   device      something on the home network, by its hardware address (shown online or not; named here)
+//   smart       anything in the Smart home list (smarthome.mjs), by its id there, like kasa:kasa-1a2b3c; it asks the same way
 //   note        just a label
 import fs from 'node:fs'
 import path from 'node:path'
@@ -29,7 +30,7 @@ import os from 'node:os'
 import { PORT } from './config.mjs'
 
 const MAX_SCAN = 400 * 2 ** 20 // a whole house from a phone is usually 20-150 MB
-const KINDS = new Set(['tv', 'pc', 'ha', 'device', 'note'])
+const KINDS = new Set(['tv', 'pc', 'ha', 'device', 'smart', 'note'])
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,40}$/
 const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/
 const VENDOR = new Set(['three.module.js', 'three.core.js', 'GLTFLoader.js', 'OrbitControls.js', 'BufferGeometryUtils.js', 'SkeletonUtils.js',
@@ -109,10 +110,10 @@ export function cleanPlan(p) {
     .filter(r => ID_RE.test(r.id) && r.name && r.pos)
   const pins = (Array.isArray(p?.pins) ? p.pins : []).slice(0, 300).map(x => {
     const kind = KINDS.has(x.kind) ? x.kind : 'note'
-    const target = kind === 'ha' ? str(x.target, 120).replace(/[^\w.]/g, '') : kind === 'device' ? str(x.target, 17).toLowerCase() : ''
+    const target = kind === 'ha' ? str(x.target, 120).replace(/[^\w.]/g, '') : kind === 'smart' ? str(x.target, 140).replace(/[^\w.:-]/g, '') : kind === 'device' ? str(x.target, 17).toLowerCase() : ''
     // obj: the piece of furniture in the model this pin belongs to (a pin made by linking it); it moves with it.
     return { id: str(x.id, 40), label: str(x.label, 60), kind, target, room: str(x.room, 40), pos: vec(x.pos), ...(MID.test(x.obj) ? { obj: x.obj } : {}) }
-  }).filter(x => ID_RE.test(x.id) && x.pos && (x.kind !== 'device' || MAC_RE.test(x.target)) && (x.kind !== 'ha' || /^[a-z_]+\.[\w]+$/.test(x.target)))
+  }).filter(x => ID_RE.test(x.id) && x.pos && (x.kind !== 'device' || MAC_RE.test(x.target)) && (x.kind !== 'ha' || /^[a-z_]+\.[\w]+$/.test(x.target)) && (x.kind !== 'smart' || /^(ha|kasa|shelly|wol):[\w.-]+$/.test(x.target)))
   const names = {}
   for (const [mac, name] of Object.entries(p?.names && typeof p.names === 'object' ? p.names : {}).slice(0, 300)) if (MAC_RE.test(mac) && str(name, 40)) names[mac] = str(name, 40)
   // What the Eraser hid: spots and a radius, applied when the scan is shown (the file itself is never changed).
@@ -206,15 +207,17 @@ export function create({ here }) {
   async function live() {
     const p = plan(), out = {}
     const need = k => p.pins.some(x => x.kind === k)
-    const [tvp, mus, devs] = await Promise.all([
+    const [tvp, mus, devs, smart] = await Promise.all([
       need('tv') ? hub('/api/tv/status').then(r => r.body).catch(() => null) : null, // the hub's own view: instant, unlike asking the TV
       need('pc') ? hub('/api/music').then(r => r.body).catch(() => null) : null,
       need('device') ? devices().catch(() => []) : [],
+      need('smart') ? hub('/api/smart').then(r => r.body?.things || []).catch(() => []) : [],
     ])
     for (const x of p.pins) {
       if (x.kind === 'tv') out[x.id] = !tvp?.tv?.setUp ? { text: 'No TV set up' } : tvp.tv.on ? { on: true, text: 'On, showing LocalHub' } : { on: false, text: 'Off, or not on LocalHub' }
       else if (x.kind === 'pc') { const n = mus?.now; out[x.id] = { on: !!n?.playing, text: n?.title ? `${n.playing ? 'Playing' : 'Paused'}: ${n.title}${n.artist ? ` · ${n.artist}` : ''}` : 'On · nothing playing' } }
       else if (x.kind === 'device') { const d = devs.find(d => d.mac === x.target); out[x.id] = { on: !!d, text: d ? `Online · ${d.ip}` : 'Not seen on the network' } }
+      else if (x.kind === 'smart') { const t = smart.find(t => t.id === x.target); out[x.id] = t ? { on: !!t.on, text: t.text } : { text: 'Not in the Smart home list' } }
       else if (x.kind === 'ha') {
         const r = await hub('/api/connections/call', { method: 'POST', body: JSON.stringify({ connection: 'homeassistant', action: 'get_state', params: { entity_id: x.target } }) }).catch(() => null)
         let s = null
@@ -251,6 +254,7 @@ export function create({ here }) {
       else return { status: 400, body: { error: 'That can’t be done to this one.' } }
       return hub('/api/connections/call', { method: 'POST', body: JSON.stringify({ connection: 'homeassistant', action: 'call_service', params: { domain, service, ...data } }) })
     }
+    if (x.kind === 'smart') return hub('/api/smart/act', { method: 'POST', body: JSON.stringify({ id: x.target, action, value }) })
     return { status: 400, body: { error: 'This pin has nothing to control.' } }
   }
 

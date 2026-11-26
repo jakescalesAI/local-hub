@@ -175,7 +175,7 @@ export function policy() {
       ...(on('settings') ? ['mcp__hub__settings_update'] : []),
       ...(on('sites') ? ['mcp__hub__show_site'] : []),
       ...(on('tv') ? ['mcp__hub__tv_control'] : []),
-      'mcp__hub__house_map', 'mcp__hub__house_act', 'mcp__hub__house_model',
+      'mcp__hub__house_map', 'mcp__hub__house_act', 'mcp__hub__house_model', 'mcp__hub__smart_list', 'mcp__hub__smart_act',
       ...(on('browser') ? BROWSER_TOOLS : []),
       ...Object.keys(a.mcpServers).map(n => `mcp__${n}`),
     ],
@@ -232,7 +232,7 @@ SITES
 - To open a website for the user ("open Coolify", "show me the Stripe dashboard"), call show_site with name for a saved website app, or url. They see it open in the hub's browser pop-up, a real streamed Chrome where they can scroll, click and sign in themselves, with a card in the chat. Any site works, so never say a site blocks previews. You cannot see, read or click anything inside it, so never describe its contents; say it is open and what they can do there.
 ` : ''}
 LIVE DATA
-- To read live numbers, call the hub_read tool with the path, for example /api/state. Paths are in the guide. The weather here (now, the next hours, the week) is hub_read /api/tv/weather: use it, not the web, for anything about the weather. Anything about a room or a thing in the house (is the TV on, turn off the living room light, set the thermostat, what is on the network) is house_map first, then house_act with the pin id it gives. The House tab also draws a model of the home read from the user's scans: rooms, walls and furniture with ids. To change it (name a room, say what a piece of furniture is, move or add one, link a TV to a device so it can be controlled, change the wall colour) use house_model with ids from house_map; room names house_map leaves empty are for you to suggest and confirm with the user.
+- To read live numbers, call the hub_read tool with the path, for example /api/state. Paths are in the guide. The weather here (now, the next hours, the week) is hub_read /api/tv/weather: use it, not the web, for anything about the weather. Anything about a room or a thing in the house (is the TV on, turn off the living room light, set the thermostat, what is on the network) is house_map first, then house_act with the pin id it gives. Any other smart thing (a garage door, a lock, a car or its charger, a plug, an Echo, a computer to wake) is smart_list first, then smart_act with its id; a change that turns on, opens, unlocks, starts charging or wakes shows a card, so stop and wait for it. The House tab also draws a model of the home read from the user's scans: rooms, walls and furniture with ids. To change it (name a room, say what a piece of furniture is, move or add one, link a TV to a device so it can be controlled, change the wall colour) use house_model with ids from house_map; room names house_map leaves empty are for you to suggest and confirm with the user.
 - If a tool comes back saying a card is on screen, stop and wait for the user. Only the card's Allow counts, and a typed yes doesn't. For file_op and hub_action the hub does the step itself once they allow it, so don't call it again.
 ${on('files') ? '- attach_file puts a file into your reply as a picture or a chip they can open and save. When they ask for a file, or you made one they will want, write it in workspace/ and attach it instead of pasting it or naming a path. Key files are refused.\n' : ''}${on('files') ? '' : '- file_op is turned off in this hub.\n'}- file_op moves, copies, renames and trashes files. Moves, renames and trash work inside workspace/ and writeFolders, copies can come from any folder you can read, and nothing is overwritten. Key files, folders holding one, links, and places where files run as code (.git, .claude, startup folders) are refused. /api/agent/log through hub_read lists what you've done, so you can move something back.
 - hub_action runs one of the hub's named actions: refresh, refresh_ai, refresh_cloud, refresh_stripe, refresh_calendar, calendar_add, calendar_update, calendar_delete, calendar_quick. Cloud and Stripe stay read-only, and there's no action for changing your own limits.
@@ -499,6 +499,8 @@ export function create({ run, sshHost, here }) {
     if (name === 'mcp__hub__connection_offer') return `Offered to connect ${trim(String(i.id || ''), 40)}`
     if (name === 'mcp__hub__house_map') return 'Looked at the house'
     if (name === 'mcp__hub__house_model') return 'Changed the house model'
+    if (name === 'mcp__hub__smart_list') return 'Looked at the smart home'
+    if (name === 'mcp__hub__smart_act') return `Smart home: ${trim(String(i.action || ''), 12)} ${trim(String(i.id || ''), 60)}`
     if (name === 'mcp__hub__house_act') return `House: ${trim(String(i.action || ''), 12)}${i.value != null ? ` ${trim(String(i.value), 8)}` : ''}`
     if (name === 'mcp__hub__tv_control') return `TV: ${trim(String(i.action || ''), 20)}${i.app || i.name ? ` ${trim(String(i.app || i.name), 40)}` : ''}`
     if (name === 'mcp__hub__system_info') return i.folder ? `Measured ${base(i.folder) || 'a folder'}` : 'Checked this computer'
@@ -857,7 +859,7 @@ export function create({ run, sshHost, here }) {
                 emit({ type: 'browser', shot: browserItem.shot, url: browserItem.url, title: browserItem.title, handoff: browserItem.handoff })
               }
               // A floor stopped this step, so ask with a card. The hub holds the details, which means page text can't make one up.
-              const via = item?.name?.startsWith(BROWSER) ? 'browser' : ['mcp__hub__file_op', 'mcp__hub__hub_action'].includes(item?.name) ? 'agent' : ['mcp__hub__connection_call', 'mcp__hub__house_act'].includes(item?.name) ? 'connections' : ''
+              const via = item?.name?.startsWith(BROWSER) ? 'browser' : ['mcp__hub__file_op', 'mcp__hub__hub_action'].includes(item?.name) ? 'agent' : ['mcp__hub__connection_call', 'mcp__hub__house_act', 'mcp__hub__smart_act'].includes(item?.name) ? 'connections' : ''
               const want = via && !ok && CONFIRM_MARK.exec(rawOut)
               if (want) {
                 fetch(`http://127.0.0.1:${PORT}/api/${via}/confirm/${want[1]}`, { signal: AbortSignal.timeout(5e3) })
@@ -970,7 +972,7 @@ export function create({ run, sshHost, here }) {
             emit({ type: 'tool_result', id: String(it.id), ok, text: textOut })
             if (ok && name === 'mcp__hub__settings_update') emit({ type: 'settings' })
             if (ok && name === 'mcp__hub__show_site') { const st = siteOf(textOut); if (st) { emit({ type: 'site', ...st }); conv.items.push({ kind: 'site', ...st, at: Date.now() }) } }
-            const via = ['mcp__hub__file_op', 'mcp__hub__hub_action'].includes(name) ? 'agent' : ['mcp__hub__connection_call', 'mcp__hub__house_act'].includes(name) ? 'connections' : ''
+            const via = ['mcp__hub__file_op', 'mcp__hub__hub_action'].includes(name) ? 'agent' : ['mcp__hub__connection_call', 'mcp__hub__house_act', 'mcp__hub__smart_act'].includes(name) ? 'connections' : ''
             const want = via && !ok && CONFIRM_MARK.exec(rawOut)
             if (want) {
               fetch(`http://127.0.0.1:${PORT}/api/${via}/confirm/${want[1]}`, { signal: AbortSignal.timeout(5e3) })
