@@ -427,7 +427,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   let hubIcon = '/icons/hub.svg'
   const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
   const IC = {
-    hub: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
+    hub: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="3.9" r="1.9"/><circle cx="20.1" cy="12" r="1.9"/><circle cx="12" cy="20.1" r="1.9"/><circle cx="3.9" cy="12" r="1.9"/><path d="M12 5.8v3M18.2 12h-3M12 18.2v-3M5.8 12h3"/>',
     home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>',
     files: '<path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
