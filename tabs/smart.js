@@ -132,8 +132,9 @@
     title: 'Smart home',
     search: 'Search the smart home',
     render() {
+      // Shown inside Home too, where nothing else loads it: what it knows now, then fresh.
       setTimeout(() => {
-        paint()
+        paint(); load()
         clearInterval(timer)
         timer = setInterval(() => { if (!document.querySelector('.sm')) return clearInterval(timer); if (!S.busy && !document.querySelector('.scrim')) load(true) }, 8000)
       })
