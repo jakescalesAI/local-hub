@@ -108,6 +108,10 @@ Then restart the hub or press refresh. `node pull-secrets.mjs` also fills these 
 
 Read-only. For each Stripe account in `config/secrets.json`: balance, revenue over the last 30 days with a daily chart, MRR, active subscriptions, customers, recent charges, payouts and open invoices. Amounts are in minor units (cents) in the raw JSON. If no key is set, the account shows `connected: false` and says which field to fill. Endpoint `/api/stripe/state`.
 
+### Smart home
+
+Everything in the home LocalHub can see and switch, in one list (`smarthome.mjs`, tab file `tabs/smart.js`). Home Assistant is the hub of hubs: connect it once in Settings › Services and its lights, plugs, garage doors, locks, thermostats, speakers (Echo devices too), cars and chargers show up, grouped. TP-Link Kasa plugs (older firmware that talks on the home network) and Shelly relays are added by their address, and computers by their hardware address for Wake-on-LAN; those live in `data/smart.json`. Anything that opens, unlocks, starts charging, turns on, wakes, presses a button or runs a scene asks first with a card; a garage door or a lock always asks, both ways. The Assistant uses `smart_list` and `smart_act`. A House pin can point at any thing here (kind `smart`, target its id, like `ha:cover.garage_door`). Endpoints: `/api/smart` (add `?sensors=1` for plain sensors), `POST /api/smart/act { id, action, value? }`, `POST /api/smart/devices`, `/api/smart/discover`.
+
 ## Endpoints you may read (GET only)
 
 Always read them with the `hub_read` tool, passing the path, for example `/api/state`.
