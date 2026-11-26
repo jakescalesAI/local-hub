@@ -13,7 +13,7 @@
   let MOD = null // house-model.js
   const css = document.createElement('style')
   css.textContent = `
-.hs { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; height: calc(100vh - 300px); min-height: 420px; }
+.hs { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; height: calc(100vh - 190px); min-height: 420px; }
 .hs-stage { position: relative; border-radius: 22px; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #1d2230, #0b0d12); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); transition: background .3s; }
 .hs-stage.paper { background: radial-gradient(120% 100% at 50% 20%, #f4f2ee, #e2ded7); }
 .hs-stage.dusk { background: radial-gradient(120% 100% at 50% 15%, #2b2e36, #121318 70%); }
@@ -137,7 +137,7 @@
     const scene = new THREE.Scene()
     const hemi = new THREE.HemisphereLight(0xffffff, 0x8a8580, 1.5); scene.add(hemi)
     const sun = new THREE.DirectionalLight(0xfff6ea, 2.2); sun.position.set(-6, 14, 9); sun.castShadow = true
-    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4
+    sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 4
     scene.add(sun, sun.target)
     const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 500)
     camera.position.set(9, 10, 12)
@@ -208,6 +208,13 @@
     sh.left = -r; sh.right = r; sh.top = r; sh.bottom = -r; sh.near = 0.5; sh.far = r * 6; sh.updateProjectionMatrix()
     view.sun.position.copy(mid).add(new THREE.Vector3(-0.45, 1, 0.6).setLength(r * 2.5))
     view.sun.target.position.copy(mid)
+  }
+  // Straight down from above: the plan view, for lining scans up and reading the layout.
+  function fromAbove() {
+    const { THREE, camera, controls } = view
+    const box = new THREE.Box3().setFromObject(modelLook() ? view.drawn : view.model), mid = box.getCenter(new THREE.Vector3())
+    const reach = box.getBoundingSphere(new THREE.Sphere()).radius / Math.sin(camera.fov * Math.PI / 360) * 0.75
+    view.fly = { t: performance.now(), from: camera.position.clone(), to: mid.clone().add(new THREE.Vector3(0, reach, 0.01)), tFrom: controls.target.clone(), tTo: mid }
   }
   function fit() {
     const { THREE } = view
@@ -461,6 +468,28 @@
       view.loose = null; cleanup()
     }, 400)
   }
+  // All the scans joined into one house by their walls (house-model.js lineUp), then saved, then the model made again.
+  async function lineUpAll() {
+    if (!view?.model || S.scans.length < 2) return
+    S.making = true; S.msg = ''; S.look = 'scan'; drawModel(); paint()
+    await new Promise(r => setTimeout(r, 30))
+    try {
+      const groups = view.model.children.filter(g => g.userData.scan)
+      for (const g of groups) { g.position.set(0, 0, 0); g.rotation.y = 0 }
+      view.model.updateMatrixWorld(true)
+      const prints = groups.map(g => { const meshes = []; g.traverse(o => { if (o.isMesh && o.geometry?.index) meshes.push(o) }); return { id: g.userData.scan, meshes } })
+      const places = MOD.lineUp(view.THREE, prints)
+      for (const pl of places) {
+        const s = S.scans.find(x => x.id === pl.id)
+        Object.assign(s, { x: pl.x, y: pl.y, z: pl.z, spin: pl.spin })
+        await api(`/api/house/scan/${pl.id}`, { method: 'POST', body: JSON.stringify({ x: pl.x, y: pl.y, z: pl.z, spin: pl.spin }) })
+      }
+      for (const g of groups) { const s = S.scans.find(x => x.id === g.userData.scan); if (s) place(g, s) }
+      view.loose = null; cleanup(); cut(); fit()
+    } catch (e) { S.msg = `The scans couldn’t be lined up: ${e.message}` }
+    S.making = false
+    paint()
+  }
   // Turn a scan so its walls run the same way as the first scan's (to the nearest of the four ways), then the user only
   // has to slide it into place.
   function squareUp(sid) {
@@ -553,6 +582,7 @@
           <button type="button" class="hs-x sq" data-hsmove="${s.id}:spin:-${st >= 0.5 ? 90 : 2}" title="Turn left">⟲</button><button type="button" class="hs-x sq" data-hsmove="${s.id}:spin:${st >= 0.5 ? 90 : 2}" title="Turn right">⟳</button>
           <button type="button" class="hs-x" data-hsmove="${s.id}:y:${st}" title="Up a bit, for another floor">Up</button><button type="button" class="hs-x" data-hsmove="${s.id}:y:-${st}">Down</button>
           <button type="button" class="hs-x" data-hssquare="${s.id}">Square up</button></div>` : ''}</div>`).join('')}
+      ${S.scans.length > 1 ? `<div class="hs-nudge"><button type="button" class="hs-x go" data-hslineup${S.making ? ' disabled' : ''}>Line up automatically</button></div>` : ''}
       ${S.scans.length > 1 ? `<div class="hs-nudge">Step <select class="hs-sel" data-hsstep>${[[0.02, '2 cm · 2°'], [0.1, '10 cm · 2°'], [0.5, '50 cm · 90°'], [1, '1 m · 90°']].map(([v, t]) => `<option value="${v}"${S.step === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>` : ''}</div>`
   }
   function sideHTML() {
@@ -563,7 +593,7 @@
       <label>Home Assistant entity (for a light, switch or thermostat)<input name="target" maxlength="120" value="${E(pl.target || '')}" placeholder="climate.hallway"></label>
       <label>In room<select name="room"><option value="">None</option>${roomsList().map(r => `<option value="${E(r.id)}">${E(r.name)}</option>`).join('')}</select></label>`}
       <div class="btns"><button type="button" class="hs-x" data-hscancel>Cancel</button><button class="hs-x go">Save</button></div></form>` : `<p class="hs-empty">Click the spot in the house where it is.</p><div class="btns" style="margin-top:10px;text-align:right"><button type="button" class="hs-x" data-hscancel>Cancel</button></div>`}</div>` : ''
-    const making = S.making ? '<div class="hs-note">Reading walls, rooms and furniture from the scans…</div>' : ''
+    const making = S.making ? '<div class="hs-note">Working on the scans… this can take a few seconds.</div>' : ''
     const rooms = M && modelLook()
       ? `<div class="hs-card"><h3>Rooms <em>${M.rooms.length || ''}</em></h3>${M.rooms.length ? `<div class="hs-chips">${M.rooms.map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}"${r.name ? '' : ' style="opacity:.7;font-style:italic"'}>${E(roomName(r) || 'Unnamed')}</button>`).join('')}</div>${S.edit ? '<p class="hs-empty" style="margin-top:10px">Click a room’s floor or a piece of furniture to name it or change it, or ask the Assistant (“the room with the bed is Jake’s room”).</p>' : M.rooms.some(r => !r.name) ? '<p class="hs-empty" style="margin-top:10px">Grey names are guesses: Edit and click a room to name it, or ask the Assistant.</p>' : ''}` : '<p class="hs-empty">No rooms found. Line the scans up, then Make model again.</p>'}</div>`
       : `<div class="hs-card"><h3>Rooms <em>${P.rooms.length || ''}</em></h3>${P.rooms.length ? `<div class="hs-chips">${P.rooms.map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}">${E(r.name)}</button>`).join('')}</div>` : `<p class="hs-empty">${S.scans.length ? 'Choose Make model to find the rooms in your scans, or Edit, then Name a room, and click inside it.' : 'None yet. Choose Edit, then Name a room, and click inside it.'}</p>`}</div>`
@@ -576,7 +606,7 @@
   function pinsHTML() {
     const M = S.plan.model
     const labels = modelLook()
-      ? M.rooms.map(r => `<div class="hs-pin label${r.name ? '' : ' guess'}${S.pick?.room === r.id ? ' picked' : ''}" data-label="${E(r.id)}"><b>${E(roomName(r))}</b></div>`).join('')
+      ? M.rooms.filter(r => roomName(r)).map(r => `<div class="hs-pin label${r.name ? '' : ' guess'}${S.pick?.room === r.id ? ' picked' : ''}" data-label="${E(r.id)}"><b>${E(roomName(r))}</b></div>`).join('')
       : S.plan.rooms.map(r => `<div class="hs-pin room" data-room="${E(r.id)}"><b>${E(r.name)}</b></div>`).join('')
     return labels + S.plan.pins.map(x => { const l = S.live[x.id] || {}; return `<div class="hs-pin${l.on ? ' on' : ''}${S.sel === x.id ? ' sel' : ''}" data-pin="${E(x.id)}"><b><i></i>${E(x.label || KIND[x.kind])}</b></div>` }).join('')
   }
@@ -599,6 +629,7 @@
     const real = S.scans.length > 0, M = S.plan.model
     return `<button type="button" class="hs-b" data-hsupload>${real ? 'Add a scan' : 'Add your scan'}</button>`
       + (M && real ? `<div class="hs-seg"><button type="button" data-hslook="model"${modelLook() ? ' class="on"' : ''}>Model</button><button type="button" data-hslook="scan"${modelLook() ? '' : ' class="on"'}>Scan</button></div>` : '')
+      + `<button type="button" class="hs-b" data-hsabove title="Look straight down at the plan; click again to look from the side">From above</button>`
       + `<button type="button" class="hs-b${S.edit ? ' on' : ''}" data-hsedit>${S.edit ? 'Done' : 'Edit'}</button>`
       + (real && (S.edit || !M) ? `<button type="button" class="hs-b" data-hsmake${S.making ? ' disabled' : ''} title="Read walls, rooms and furniture from the scans">${M ? 'Make model again' : 'Make model'}</button>` : '')
       + (real && !modelLook() ? `<button type="button" class="hs-b${S.roof ? ' on' : ''}" data-hsroof title="Show the ceiling, or look down into the rooms">Roof ${S.roof ? 'on' : 'off'}</button>` : '')
@@ -634,11 +665,13 @@
   document.addEventListener('click', e => {
     const root = e.target.closest?.('.hs')
     if (!root) return
-    const t = e.target.closest('[data-hslook],[data-hsmake],[data-hsmove],[data-hssquare],[data-hsscandel],[data-hsoturn],[data-hsodel],[data-hswdel],[data-hsunpick],[data-hsroof],[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
+    const t = e.target.closest('[data-hsabove],[data-hslineup],[data-hslook],[data-hsmake],[data-hsmove],[data-hssquare],[data-hsscandel],[data-hsoturn],[data-hsodel],[data-hswdel],[data-hsunpick],[data-hsroof],[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
     if (!t) return
     if (t.matches('[data-hslook]')) { S.look = t.dataset.hslook; S.pick = null; S.erasing = false; drawModel(); fit(); return paint() }
     if (t.matches('[data-hsmake]')) return makeModel()
     if (t.matches('[data-hsmove]')) { const [sid, k, d] = t.dataset.hsmove.split(':'), s = S.scans.find(x => x.id === sid); if (s) moveScan(sid, { [k]: Math.round(((s[k] || 0) + Number(d)) * 1000) / 1000 }); return }
+    if (t.matches('[data-hslineup]')) return lineUpAll()
+    if (t.matches('[data-hsabove]')) { if (view) { if (view.camera.position.y - view.controls.target.y > view.camera.position.distanceTo(view.controls.target) * 0.98) fit(); else fromAbove() } return }
     if (t.matches('[data-hssquare]')) return squareUp(t.dataset.hssquare)
     if (t.matches('[data-hsscandel]')) {
       const s = S.scans.find(x => x.id === t.dataset.hsscandel)
@@ -725,6 +758,8 @@
     if (force || JSON.stringify(S.plan.model || null) !== before) drawModel()
   }
 
+  // For looking into the view from the browser's console when something draws wrong.
+  window.__house = { S, view: () => view }
   let liveTimer = 0
   ;(window.TABS ||= {}).house = {
     title: 'House',

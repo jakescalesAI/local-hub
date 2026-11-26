@@ -335,7 +335,11 @@ export function create({ here }) {
     if (p === '/api/house/plan' && req.method === 'POST') { const clean = cleanPlan(await readBody(req)); write(PLAN, clean); return send(res, 200, { ok: true, plan: clean }), true }
     if (p === '/api/house/devices' && req.method === 'GET') { const d = await devices(); return send(res, 200, { devices: d, paired: d.paired || [] }), true }
     if (p === '/api/house/live' && req.method === 'GET') return send(res, 200, await live()), true
-    if (p === '/api/house/act' && req.method === 'POST') { const r = await act(await readBody(req)); return send(res, r.status >= 400 ? r.status : 200, r.body || {}), true }
+    if (p === '/api/house/act' && req.method === 'POST') {
+      // A TV that is off or asleep doesn't answer: that is said plainly, not as a timeout.
+      const r = await act(await readBody(req)).catch(e => ({ status: 504, body: { error: /abort|timeout/i.test(e.message) ? 'It didn’t answer in time. Is it on and connected?' : e.message } }))
+      return send(res, r.status >= 400 ? r.status : 200, r.body || {}), true
+    }
     return send(res, 404, { error: 'not found' }), true
   }
 }

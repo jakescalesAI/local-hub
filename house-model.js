@@ -47,10 +47,11 @@ export function analyse(THREE, meshes, old = null) {
     else if (ny > 0.7 && y > 0.18 && y < 2.0) { topA[k] += a; if (y > topY[k]) topY[k] = y }
   }
   const wallsRaw = [...runs(wallU, W, H, 'u', u0, v0), ...runs(wallV, W, H, 'v', u0, v0)]
-  const walls = snap(wallsRaw).map((w, i) => ({ id: `w${i + 1}`, a: w.a.map(r2), b: w.b.map(r2) }))
-  const { grid, rooms } = findRooms(walls, floorA, topA, W, H, u0, v0, old, angle)
+  const found = snap(wallsRaw).map(w => ({ a: w.a.map(r2), b: w.b.map(r2) }))
+  const { grid, rooms, walls } = findRooms(found, floorA, topA, W, H, u0, v0, old, angle)
   const objects = findObjects(topA, topY, wallU, wallV, W, H, u0, v0)
-  return { v: 1, angle: r3(angle), floor: r3(floor), height: r2(height), grid, walls, rooms, objects }
+  // Drawn walls are one height for every home, like a model cut open; the measured height is kept for reference.
+  return { v: 1, angle: r3(angle), floor: r3(floor), height: 2.4, measured: r2(height), grid, walls, rooms, objects, ...(old?.style ? { style: old.style } : {}) }
 }
 
 const r2 = n => Math.round(n * 100) / 100, r3 = n => Math.round(n * 1000) / 1000
@@ -177,6 +178,7 @@ function snap(walls) {
 // Rooms: the floor the scan saw (and what stands on it), split by the walls. Doors are gaps in walls, so rooms are first
 // found as the places at least 45 cm from any wall or edge (a door is narrower than twice that), then grown back out.
 function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
+  walls = walls.slice()
   const k = ROOM_CELL / CELL, w = Math.ceil(W / k), h = Math.ceil(H / k)
   const seen = new Uint8Array(w * h)
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (floorA[y * W + x] > 0 || topA[y * W + x] > 0) seen[Math.floor(y / k) * w + Math.floor(x / k)] = 1
@@ -225,6 +227,36 @@ function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
     const c = g[qi], x = c % w, y = (c - x) / w
     for (const j of [x > 0 ? c - 1 : -1, x < w - 1 ? c + 1 : -1, y > 0 ? c - w : -1, y < h - 1 ? c + w : -1]) if (j >= 0 && !label[j] && (free[j] || block[j] && inside[j])) { label[j] = label[c]; g.push(j) }
   }
+  // Wall pieces with the same room on both sides (or outside on both) are tall furniture or noise, not walls.
+  const L = (u, v) => { const x = Math.floor((u - u0) / ROOM_CELL), y = Math.floor((v - v0) / ROOM_CELL); return x >= 0 && y >= 0 && x < w && y < h ? label[y * w + x] : 0 }
+  walls = walls.filter(wl => {
+    const len = Math.hypot(wl.b[0] - wl.a[0], wl.b[1] - wl.a[1])
+    if (len >= 2.5) return true
+    const alongU = Math.abs(wl.b[0] - wl.a[0]) > Math.abs(wl.b[1] - wl.a[1])
+    let same = 0, n = 0
+    for (let t = 0.1; t < 0.95; t += 0.1) {
+      const u = wl.a[0] + (wl.b[0] - wl.a[0]) * t, v = wl.a[1] + (wl.b[1] - wl.a[1]) * t
+      const s1 = alongU ? L(u, v - 0.3) : L(u - 0.3, v), s2 = alongU ? L(u, v + 0.3) : L(u + 0.3, v)
+      n++; if (s1 === s2) same++
+    }
+    return len >= 0.9 && same / n < 0.7
+  })
+  // Rooms snapped to the walls: the walls' lines cut the floor into rectangles, and each rectangle goes to whichever
+  // room has most of it (or to outside), so rooms are clean shapes that end at their walls.
+  const cuts = (vals, max) => [...new Set([0, max, ...vals.map(v => Math.max(0, Math.min(max, Math.round(v))))])].sort((a, b) => a - b)
+  const xs = cuts(walls.filter(wl => Math.abs(wl.b[0] - wl.a[0]) < Math.abs(wl.b[1] - wl.a[1])).map(wl => (wl.a[0] - u0) / ROOM_CELL), w)
+  const zs = cuts(walls.filter(wl => Math.abs(wl.b[0] - wl.a[0]) >= Math.abs(wl.b[1] - wl.a[1])).map(wl => (wl.a[1] - v0) / ROOM_CELL), h)
+  const snapped = new Int32Array(w * h)
+  for (let a = 0; a + 1 < xs.length; a++) for (let b = 0; b + 1 < zs.length; b++) {
+    const count = new Map()
+    let n = 0
+    for (let y = zs[b]; y < zs[b + 1]; y++) for (let x = xs[a]; x < xs[a + 1]; x++) { n++; const l = label[y * w + x]; if (l) count.set(l, (count.get(l) || 0) + 1) }
+    let best = 0, bc = 0
+    for (const [l, c] of count) if (c > bc) { bc = c; best = l }
+    if (!best || bc < n * 0.4) continue
+    for (let y = zs[b]; y < zs[b + 1]; y++) for (let x = xs[a]; x < xs[a + 1]; x++) snapped[y * w + x] = best
+  }
+  label.set(snapped)
   // Number the rooms that are left 1..n, biggest first, and describe each.
   const area = new Map(), su = new Map(), sv = new Map()
   for (let i = 0; i < w * h; i++) { const l = label[i]; if (!l) continue; area.set(l, (area.get(l) || 0) + 1); su.set(l, (su.get(l) || 0) + (i % w)); sv.set(l, (sv.get(l) || 0) + Math.floor(i / w)) }
@@ -251,7 +283,38 @@ function findRooms(walls, floorA, topA, W, H, u0, v0, old, angle) {
       if (hit && !hit.name) { hit.name = r.name; hit.floor = r.floor || hit.floor }
     }
   }
-  return { grid: { x0: r3(u0), z0: r3(v0), cell: ROOM_CELL, w, h, rle: rle(out) }, rooms }
+  // The house's outline is closed: wherever a room meets outside and no wall was seen, there is one.
+  const edge = []
+  for (let y = 0; y <= h; y++) {
+    let start = -1
+    for (let x = 0; x <= w; x++) {
+      const up = y > 0 && x < w ? out[(y - 1) * w + x] : 0, dn = y < h && x < w ? out[y * w + x] : 0
+      const on = x < w && (!up !== !dn)
+      if (on && start < 0) start = x
+      if (!on && start >= 0) { if (x - start >= 3) edge.push({ a: [u0 + start * ROOM_CELL, v0 + y * ROOM_CELL], b: [u0 + x * ROOM_CELL, v0 + y * ROOM_CELL] }); start = -1 }
+    }
+  }
+  for (let x = 0; x <= w; x++) {
+    let start = -1
+    for (let y = 0; y <= h; y++) {
+      const lf = x > 0 && y < h ? out[y * w + x - 1] : 0, rt = x < w && y < h ? out[y * w + x] : 0
+      const on = y < h && (!lf !== !rt)
+      if (on && start < 0) start = y
+      if (!on && start >= 0) { if (y - start >= 3) edge.push({ a: [u0 + x * ROOM_CELL, v0 + start * ROOM_CELL], b: [u0 + x * ROOM_CELL, v0 + y * ROOM_CELL] }); start = -1 }
+    }
+  }
+  const all = [...walls, ...edge.filter(e => !walls.some(wl => covers(wl, e)))]
+    .map((wl, i) => ({ id: `w${i + 1}`, a: wl.a.map(r2), b: wl.b.map(r2) }))
+  return { grid: { x0: r3(u0), z0: r3(v0), cell: ROOM_CELL, w, h, rle: rle(out) }, rooms, walls: all }
+}
+// Whether a seen wall already stands along most of an outline piece (parallel, within 20 cm).
+function covers(wl, e) {
+  const eu = Math.abs(e.b[0] - e.a[0]) > Math.abs(e.b[1] - e.a[1]), wu = Math.abs(wl.b[0] - wl.a[0]) > Math.abs(wl.b[1] - wl.a[1])
+  if (eu !== wu) return false
+  const k = eu ? 1 : 0, j = 1 - k
+  if (Math.abs(wl.a[k] - e.a[k]) > 0.2) return false
+  const lo = Math.max(Math.min(wl.a[j], wl.b[j]), Math.min(e.a[j], e.b[j])), hi = Math.min(Math.max(wl.a[j], wl.b[j]), Math.max(e.a[j], e.b[j]))
+  return hi - lo > Math.abs(e.b[j] - e.a[j]) * 0.6
 }
 
 function close(m, w, h, n) {
@@ -312,20 +375,22 @@ function findObjects(topA, topY, wallU, wallV, W, H, u0, v0) {
     const sw = (x1 - x0 + 1) * CELL, sd = (y1 - y0 + 1) * CELL
     if (sw > 3.6 || sd > 3.6 || (sw > 2.6 && sd > 2.6)) continue // a ledge or clutter, not one piece of furniture
     if (a / (sw * sd) < 0.35) continue // a scatter of bits, not a solid top
-    out.push({ kind: kindOf(sw, sd, h, a), at: [r2(u0 + (x0 + x1 + 1) / 2 * CELL), r2(v0 + (y0 + y1 + 1) / 2 * CELL)], size: [r2(sw), r2(sd), r2(h)], turn: 0, a })
+    const kind = kindOf(sw, sd, h, a)
+    // Only what reads clearly as furniture is kept: small or odd pieces are left out rather than drawn as boxes.
+    if (!kind) continue
+    out.push({ kind, at: [r2(u0 + (x0 + x1 + 1) / 2 * CELL), r2(v0 + (y0 + y1 + 1) / 2 * CELL)], size: [r2(sw), r2(sd), r2(h)], turn: 0, a })
   }
-  return out.sort((p, q) => q.a - p.a).slice(0, 120).map((o, i) => ({ id: `o${i + 1}`, kind: o.kind, at: o.at, size: o.size, turn: o.turn }))
+  return out.sort((p, q) => q.a - p.a).slice(0, 60).map((o, i) => ({ id: `o${i + 1}`, kind: o.kind, at: o.at, size: o.size, turn: o.turn }))
 }
 function kindOf(w, d, h, a) {
   const long = Math.max(w, d), short = Math.min(w, d)
-  if (h > 1.45) return long > 1.2 ? 'shelf' : short > 0.55 ? 'fridge' : 'cabinet'
-  if (h < 0.3) return 'box'
-  if (long >= 1.8 && short >= 1.2 && h < 0.8) return 'bed'
-  if (long >= 1.3 && long <= 3.4 && short >= 0.65 && short <= 1.2 && h >= 0.55 && h <= 1.05) return 'sofa'
-  if (h >= 0.82 && h <= 1.05 && long >= 1.0) return 'counter'
-  if (h >= 0.62 && h < 0.82 && a >= 0.45) return long / short > 1.6 && short < 0.85 ? 'desk' : 'table'
-  if (a < 0.45 && h >= 0.4 && h <= 1.1) return 'chair'
-  return 'cabinet'
+  if (h > 1.45) return long >= 0.6 && long <= 1.0 && short >= 0.55 ? 'fridge' : long > 0.8 && short <= 0.6 ? 'shelf' : ''
+  if (h < 0.35 || a < 0.3) return ''
+  if (long >= 1.8 && long <= 2.4 && short >= 1.1 && h >= 0.4 && h < 0.8) return 'bed'
+  if (long >= 1.4 && long <= 3.4 && short >= 0.7 && short <= 1.15 && h >= 0.6 && h <= 1.0) return 'sofa'
+  if (h >= 0.84 && h <= 1.0 && long >= 1.2 && short <= 0.75) return 'counter'
+  if (h >= 0.65 && h < 0.82 && a >= 0.6 && long <= 2.6) return long / short > 1.7 && short < 0.8 ? 'desk' : 'table'
+  return ''
 }
 
 // ---------- drawing it ----------
@@ -362,12 +427,13 @@ export function build(THREE, M, { night = false } = {}) {
       x = e
     }
   }
-  for (const wl of M.walls) { bu0 = Math.min(bu0, wl.a[0], wl.b[0]); bv0 = Math.min(bv0, wl.a[1], wl.b[1]); bu1 = Math.max(bu1, wl.a[0], wl.b[0]); bv1 = Math.max(bv1, wl.a[1], wl.b[1]) }
-  if (Number.isFinite(bu0)) {
-    const pad = 0.9, base = new THREE.Mesh(new THREE.BoxGeometry(bu1 - bu0 + pad * 2, 0.3, bv1 - bv0 + pad * 2), mat(night ? 0x2a2c32 : COL.base, { roughness: 0.95 }))
-    base.position.set((bu0 + bu1) / 2, -0.15 - 0.01, (bv0 + bv1) / 2)
-    base.receiveShadow = true
-    g.add(base)
+  // The house stands on a slab the shape of its rooms, a little wider, like a model on a board.
+  const slab = mat(night ? 0x3a3c43 : COL.base, { roughness: 0.95 }), SL = 0.22, pad = 0.14
+  for (const list of rects.values()) for (const [a, b, c, d] of list) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(c - a + pad * 2, SL, d - b + pad * 2), slab)
+    m.position.set((a + c) / 2, -SL / 2 - 0.002, (b + d) / 2)
+    m.receiveShadow = true
+    g.add(m)
   }
   M.rooms.forEach((r, i) => {
     const list = rects.get(i + 1)
@@ -413,10 +479,26 @@ export function build(THREE, M, { night = false } = {}) {
   return g
 }
 
-// Each kind of thing, built from boxes to its measured size (w along u, d along v, h up), facing +v.
+// A box with rounded edges (r in metres): cushions, mattresses, soft things.
+function rounded(THREE, w, h, d, r) {
+  r = Math.min(r, w / 2 - 0.001, d / 2 - 0.001, h / 2 - 0.001)
+  if (r <= 0.004) return new THREE.BoxGeometry(w, h, d)
+  const s = new THREE.Shape(), x = -w / 2 + r, y = -d / 2 + r, W = w - 2 * r, D = d - 2 * r
+  s.moveTo(x, y - r); s.lineTo(x + W, y - r); s.quadraticCurveTo(x + W + r, y - r, x + W + r, y); s.lineTo(x + W + r, y + D)
+  s.quadraticCurveTo(x + W + r, y + D + r, x + W, y + D + r); s.lineTo(x, y + D + r); s.quadraticCurveTo(x - r, y + D + r, x - r, y + D)
+  s.lineTo(x - r, y); s.quadraticCurveTo(x - r, y - r, x, y - r)
+  const geo = new THREE.ExtrudeGeometry(s, { depth: h - 2 * r, bevelEnabled: true, bevelThickness: r, bevelSize: 0, bevelSegments: 3, curveSegments: 4 })
+  geo.rotateX(-Math.PI / 2)
+  geo.translate(0, -(h - 2 * r) / 2, 0)
+  geo.computeVertexNormals()
+  return geo
+}
+
+// Each kind of thing, built to its measured size (w along u, d along v, h up), facing +v.
 function furniture(THREE, o, mat) {
   const g = new THREE.Group(), [W, D, Hh] = o.size
-  const box = (w, h, d, x, y, z, color, extra) => { const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.01, w), Math.max(0.01, h), Math.max(0.01, d)), mat(color, extra)); m.position.set(x, y, z); g.add(m); return m }
+  const SOFT = new Set([COL.white, COL.soft])
+  const box = (w, h, d, x, y, z, color, extra) => { w = Math.max(0.01, w); h = Math.max(0.01, h); d = Math.max(0.01, d); const m = new THREE.Mesh(SOFT.has(color) ? rounded(THREE, w, h, d, 0.05) : new THREE.BoxGeometry(w, h, d), mat(color, extra)); m.position.set(x, y, z); g.add(m); return m }
   const cyl = (r, h, x, y, z, color) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.85, h, 20), mat(color)); m.position.set(x, y, z); g.add(m); return m }
   // The long side is the front for sofas, beds and desks: turn the shape so it is.
   const swap = W < D && ['sofa', 'desk', 'counter', 'shelf', 'tv'].includes(o.kind)
@@ -526,22 +608,149 @@ function floorTexture(THREE, kind) {
   return tex
 }
 
-// A room's name from what is in it, when nobody has named it: a guess the Assistant is told is a guess.
+// A room's name from what is in it, when nobody has named it: a guess the Assistant is told is a guess. Kitchen and
+// living room go to one room each (the one with most of what makes it one); bedrooms can be several.
+const guesses = new WeakMap()
 export function guessName(M, r) {
-  const lab = unrle(M.grid.rle, M.grid.w * M.grid.h), n = M.rooms.indexOf(r) + 1
-  const inRoom = o => { const x = Math.floor((o.at[0] - M.grid.x0) / M.grid.cell), y = Math.floor((o.at[1] - M.grid.z0) / M.grid.cell); return lab[y * M.grid.w + x] === n }
-  const has = k => (M.objects || []).some(o => o.kind === k && inRoom(o))
-  if (has('bed')) return 'Bedroom'
-  if (has('toilet') || has('bath')) return 'Bathroom'
-  if (has('counter') || has('fridge')) return 'Kitchen'
-  if (has('sofa') || has('tv')) return 'Living room'
-  if (has('desk')) return 'Office'
-  if (r.area < 4) return 'Hall'
-  return ''
+  if (!guesses.has(M)) guesses.set(M, guessAll(M))
+  return guesses.get(M)[r.id] || ''
+}
+function guessAll(M) {
+  const lab = unrle(M.grid.rle, M.grid.w * M.grid.h), out = {}
+  const roomOf = o => { const x = Math.floor((o.at[0] - M.grid.x0) / M.grid.cell), y = Math.floor((o.at[1] - M.grid.z0) / M.grid.cell); return x >= 0 && y >= 0 && x < M.grid.w && y < M.grid.h ? M.rooms[lab[y * M.grid.w + x] - 1] : null }
+  const score = {}
+  for (const o of M.objects || []) { const r = roomOf(o); if (r) { score[r.id] ||= {}; score[r.id][o.kind] = (score[r.id][o.kind] || 0) + o.size[0] * o.size[1] } }
+  const sc = (r, ...k) => k.reduce((a, x) => a + (score[r.id]?.[x] || 0), 0)
+  const once = (name, ...kinds) => { const best = M.rooms.filter(r => !r.name && !out[r.id] && sc(r, ...kinds) > 0).sort((a, b) => sc(b, ...kinds) - sc(a, ...kinds))[0]; if (best && !M.rooms.some(r => r.name === name)) out[best.id] = name }
+  for (const r of M.rooms) if (!r.name && sc(r, 'toilet', 'bath') > 0) out[r.id] = 'Bathroom'
+  once('Kitchen', 'counter', 'fridge')
+  once('Living room', 'sofa', 'tv')
+  for (const r of M.rooms) if (!r.name && !out[r.id] && sc(r, 'bed') > 0) out[r.id] = 'Bedroom'
+  once('Office', 'desk')
+  return out
 }
 
 // Which way a scan's walls run (radians, 0 to 90°): two scans of one home line up when these match.
 export function wallAngle(THREE, meshes) {
   const T = triangles(THREE, meshes)
   return T.n ? mainAngle(T, levels(T).floor) : 0
+}
+
+// ---------- lining scans up ----------
+// Each scan comes with its own starting point. To join them into one house, each is turned so its walls run along the
+// axes (one of four ways), then slid over the scans already placed until its walls lie on their walls without crossing
+// their floors. Scans are placed biggest first, then whichever fits best next. Floors are put at the same height.
+//   prints: [{ id, meshes }] with each scan's group at no move and no turn
+//   -> [{ id, spin (degrees), x, y, z, score }]
+export function lineUp(THREE, prints) {
+  const P = prints.map(p => {
+    const T = triangles(THREE, p.meshes)
+    const { floor } = levels(T)
+    return { id: p.id, T, floor, angle: mainAngle(T, floor), size: T.n }
+  }).filter(p => p.size > 50)
+  if (!P.length) return []
+  P.sort((a, b) => b.size - a.size)
+  const C = 0.2, F = 0.05
+  const first = P[0], out = [{ id: first.id, spin: deg(first.angle), x: 0, y: 0, z: 0, score: 1 }]
+  const placed = [{ p: first, th: first.angle, x: 0, z: 0 }]
+  const left = P.slice(1)
+  while (left.length) {
+    const merged = merge(placed, C)
+    let best = null
+    for (const p of left) for (let k = 0; k < 4; k++) {
+      const th = p.angle + k * Math.PI / 2, r = raster(p, th, C), hit = search(merged, r)
+      if (hit && (!best || hit.score > best.score)) best = { p, th, ...hit }
+    }
+    if (!best) break
+    // Finer: 5 cm steps around the best 20 cm spot.
+    const mf = merge(placed, F), rf = raster(best.p, best.th, F)
+    const near = search(mf, rf, [Math.round(best.x / F), Math.round(best.z / F)], 5)
+    const x = near ? near.x : best.x, z = near ? near.z : best.z
+    out.push({ id: best.p.id, spin: deg(best.th), x: r2(x), y: r3(first.floor - best.p.floor), z: r2(z), score: Math.round(best.score) })
+    placed.push({ p: best.p, th: best.th, x, z })
+    left.splice(left.indexOf(best.p), 1)
+  }
+  return out
+}
+const deg = a => Math.round(((a * 180 / Math.PI) % 360 + 360) % 360 * 10) / 10
+
+// A scan seen from above, turned by th (as a group's rotation.y), on a grid of C metres: its wall cells and open floor
+// cells, as integer cell coordinates.
+function raster(p, th, C) {
+  const T = p.T, c = Math.cos(th), s = Math.sin(th), wall = new Map(), floor = new Map()
+  for (let i = 0; i < T.n; i++) {
+    const y = T.cy[i] - p.floor
+    const isWall = Math.abs(T.ny[i]) < 0.25 && y > 0.9 && y < 2.0, isFloor = Math.abs(T.ny[i]) > 0.8 && Math.abs(y) < 0.12
+    if (!isWall && !isFloor) continue
+    const x = Math.floor((T.cx[i] * c + T.cz[i] * s) / C), z = Math.floor((-T.cx[i] * s + T.cz[i] * c) / C), k = x * 100003 + z
+    const m = isWall ? wall : floor
+    const e = m.get(k)
+    if (e) e[2] += T.area[i]; else m.set(k, [x, z, T.area[i]])
+  }
+  const W = [...wall.values()].filter(e => e[2] > C * 0.9 * 0.2)
+  const wk = new Set(W.map(e => e[0] * 100003 + e[1]))
+  const Fl = [...floor.values()].filter(e => e[2] > C * C * 0.2 && !wk.has(e[0] * 100003 + e[1]))
+  return { W: W.map(e => [e[0], e[1]]), F: Fl.map(e => [e[0], e[1]]) }
+}
+
+// The placed scans as dense grids: wall (spread a cell each way, as the two faces of one wall are a cell or so apart) and floor.
+function merge(placed, C) {
+  const rs = placed.map(q => ({ r: raster(q.p, q.th, C), dx: Math.round(q.x / C), dz: Math.round(q.z / C) }))
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (const { r, dx, dz } of rs) for (const [x, z] of [...r.W, ...r.F]) { x0 = Math.min(x0, x + dx); x1 = Math.max(x1, x + dx); z0 = Math.min(z0, z + dz); z1 = Math.max(z1, z + dz) }
+  x0 -= 2; z0 -= 2; x1 += 2; z1 += 2
+  const w = x1 - x0 + 1, h = z1 - z0 + 1, wall = new Float32Array(w * h), floor = new Uint8Array(w * h), core = []
+  for (const { r, dx, dz } of rs) {
+    for (const [x, z] of r.F) floor[(z + dz - z0) * w + (x + dx - x0)] = 1
+    for (const [x, z] of r.W) {
+      const cx = x + dx - x0, cz = z + dz - z0
+      core.push([cx, cz])
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = (cz + j) * w + cx + i; wall[k] = Math.max(wall[k], i || j ? 0.6 : 1) }
+    }
+  }
+  return { x0, z0, w, h, wall, floor, core, C }
+}
+
+// The best slide for a new scan (in metres): its walls on walls and its floor on floor; a cost for its walls across open
+// floor here, and for these walls across its open floor.
+function search(M, r, around = null, reach = 0) {
+  if (!r.W.length) return null
+  const { w, h, wall, floor, x0, z0, C } = M
+  let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity
+  for (const [x, z] of r.F.length ? r.F : r.W) { bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); bz0 = Math.min(bz0, z); bz1 = Math.max(bz1, z) }
+  // dx, dz: the new scan's cell (x, z) lands on the grid's cell (x + dx - x0, z + dz - z0).
+  const lo = around ? [around[0] - reach, around[1] - reach] : [x0 - bx1, z0 - bz1]
+  const hi = around ? [around[0] + reach, around[1] + reach] : [x0 + w - 1 - bx0, z0 + h - 1 - bz0]
+  // The new scan's own floor, as a dense grid, to check this grid's walls against.
+  const fw = bx1 - bx0 + 1, fh = bz1 - bz0 + 1, mine = new Uint8Array(fw * fh)
+  for (const [x, z] of r.F) mine[(z - bz0) * fw + (x - bx0)] = 1
+  const WX = Int32Array.from(r.W, e => e[0] - x0), WZ = Int32Array.from(r.W, e => e[1] - z0)
+  const Fs = r.F.filter((_, i) => i % 2 === 0), FX = Int32Array.from(Fs, e => e[0] - x0), FZ = Int32Array.from(Fs, e => e[1] - z0)
+  const core = M.core
+  let best = null
+  for (let dx = lo[0]; dx <= hi[0]; dx++) for (let dz = lo[1]; dz <= hi[1]; dz++) {
+    let match = 0, cross = 0
+    for (let i = 0; i < WX.length; i++) {
+      const x = WX[i] + dx, z = WZ[i] + dz
+      if (x < 0 || z < 0 || x >= w || z >= h) continue
+      const k = z * w + x
+      if (wall[k]) match += wall[k]; else if (floor[k]) cross++
+    }
+    if (match < WX.length * 0.08) continue
+    let pile = 0
+    for (let i = 0; i < FX.length; i++) {
+      const x = FX[i] + dx, z = FZ[i] + dz
+      if (x >= 0 && z >= 0 && x < w && z < h && floor[z * w + x]) pile++
+    }
+    for (let i = 0; i < core.length; i++) {
+      // A wall here, in the new scan's own cells.
+      const x = core[i][0] + x0 - dx - bx0, z = core[i][1] + z0 - dz - bz0
+      if (x >= 0 && z >= 0 && x < fw && z < fh && mine[z * fw + x]) cross++
+    }
+    // Scans of one home overlap (a closer scan of a room already in a whole-floor scan, or a doorway seen from both
+    // sides): floor on floor counts for it, walls through open floor count against.
+    const score = match + pile * 2 * 0.25 - cross * 1.2
+    if (!best || score > best.score) best = { x: dx * C, z: dz * C, score }
+  }
+  return best
 }

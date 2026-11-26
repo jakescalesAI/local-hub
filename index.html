@@ -86,6 +86,7 @@ svg { display: block; }
 html.offline .reconnect { opacity: 1; transform: translate(-50%, 0); }
 
 .page { max-width: 1040px; margin: 0 auto; padding: 0 20px calc(48px + env(safe-area-inset-bottom)); }
+body[data-tab]:not([data-tab="home"]) .head, body[data-tab]:not([data-tab="home"]) .controls .search, body[data-tab]:not([data-tab="home"]) .nav-title { display: none; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 2px 0 14px; }
 .large-title { font: 700 34px/1.12 var(--display); letter-spacing: .011em; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .updated { color: var(--label-2); font-size: 13px; letter-spacing: -0.006em; padding-bottom: 6px; white-space: nowrap; }
@@ -1061,6 +1062,8 @@ function chrome() {
   sub.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view[env])))
   const files = isFiles()
   const title = TABS[env] ? TABS[env].title : files ? folderTitle() : $(`#seg button[data-env="${env}"]`)?.firstChild.textContent.trim() || HUB_NAME
+  // Only Home keeps the big title and the search bar; every other tab starts straight with its own content.
+  document.body.dataset.tab = env
   $('#title').textContent = title
   $('#nav-title').textContent = title
   document.title = title === HUB_NAME ? title : `${title} – ${HUB_NAME}`
