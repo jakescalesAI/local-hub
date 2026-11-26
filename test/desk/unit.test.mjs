@@ -240,3 +240,25 @@ test('The Sidebar: only known things are done to the computer, its tools add up,
   const { SCREENS } = await import('../../board.mjs'), { ROOM } = await import('../../tv/ui/widgets.js')
   assert.deepEqual([...SCREENS].sort(), Object.keys(ROOM).sort())
 })
+
+test('House: a plan keeps only what it may hold, and the network table reads as this home network’s devices', async () => {
+  const { cleanPlan, parseNeighbours } = await import('../../house.mjs')
+  const p = cleanPlan({
+    rooms: [{ id: 'living', name: 'Living room', pos: [1, 0, 2] }, { id: 'bad id!', name: 'x', pos: [0, 0, 0] }, { id: 'nopos', name: 'y' }],
+    pins: [
+      { id: 'tv1', label: 'TV', kind: 'tv', pos: [0, 1, 0], room: 'living' },
+      { id: 'heat', label: 'Hall', kind: 'ha', target: 'climate.hall', pos: [0, 0, 0] },
+      { id: 'evil', kind: 'ha', target: 'climate', pos: [0, 0, 0] },
+      { id: 'dev', kind: 'device', target: 'A0:D2:B1:3A:03:CE', pos: [0, 0, 0] },
+      { id: 'nodev', kind: 'device', target: 'zz', pos: [0, 0, 0] },
+      { id: 'odd', kind: 'rocket', pos: [Infinity, 1, 2] },
+    ],
+    names: { 'a0:d2:b1:3a:03:ce': 'Fire TV', nope: 'x' },
+  })
+  assert.deepEqual(p.rooms.map(r => r.id), ['living'])
+  assert.deepEqual(p.pins.map(x => [x.id, x.kind, x.target]), [['tv1', 'tv', ''], ['heat', 'ha', 'climate.hall'], ['dev', 'device', 'a0:d2:b1:3a:03:ce'], ['odd', 'note', '']])
+  assert.deepEqual(p.pins.at(-1).pos, [0, 1, 2])
+  assert.deepEqual(p.names, { 'a0:d2:b1:3a:03:ce': 'Fire TV' })
+  const n = parseNeighbours('Interface: 192.168.4.24 --- 0x17\n  192.168.4.28          a0-d2-b1-3a-03-ce     dynamic\n  192.168.4.255  ff-ff-ff-ff-ff-ff  static\n  224.0.0.22  01-00-5e-00-00-16  static\n  100.111.52.9  aa-bb-cc-dd-ee-ff dynamic\n192.168.4.1 dev eth0 lladdr 28:ec:22:8a:94:12 REACHABLE')
+  assert.deepEqual(n, [{ ip: '192.168.4.28', mac: 'a0:d2:b1:3a:03:ce' }, { ip: '192.168.4.1', mac: '28:ec:22:8a:94:12' }])
+})

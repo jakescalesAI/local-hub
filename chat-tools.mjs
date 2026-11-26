@@ -163,6 +163,25 @@ TOOLS.push(
     },
   },
   {
+    name: 'house_map',
+    description: 'The House tab: the rooms of the user’s home and what is pinned where (the TV, this computer, Home Assistant lights, switches and thermostats, devices on the home network), each with what it is doing right now. Call this first for anything about a room or a device in the house ("is the living room TV on", "what’s the thermostat at"), then use the pin ids it gives with house_act.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'house_act',
+    description: 'Do something to a pinned thing in the house, by its pin id from house_map: a TV or a light or switch: on, off or toggle; this computer’s music: toggle, next or prev; a thermostat (climate): set with value in degrees. Home Assistant changes show the user a card to allow first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pin: { type: 'string', description: 'The pin id from house_map' },
+        action: { type: 'string', enum: ['on', 'off', 'toggle', 'next', 'prev', 'set'] },
+        value: { type: 'number', description: 'For set: the temperature' },
+      },
+      required: ['pin', 'action'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'tv_control',
     description: 'Control the TV running LocalHub TV: open one of its apps by name (open_app with app, like "Netflix"), switch to an HDMI input (switch_input with name, like "PlayStation" or "HDMI 2"), go back to the home screen (home), start the screensaver (screensaver), speak a sentence on the TV (say with text), or put text on the TV screen and read it aloud (show with text). Use it when the user asks for something on the TV.',
     inputSchema: {
@@ -301,7 +320,16 @@ async function tvControl({ action, app, name, text: words } = {}) {
   return text(body.tvs ? 'Sent to the TV.' : 'Sent, but no TV is showing LocalHub right now, so nothing happened yet. Tell the user to open LocalHub on the TV.')
 }
 
-const HANDLERS = { tv_control: tvControl, attach_file: attachFile, connections_list: connectionsList, connection_call: connectionCall, connection_offer: connectionOffer, hub_read: hubRead, settings_update: settingsUpdate, show_site: showSite, system_info: systemInfo, git_read: gitRead, file_op: fileOp, hub_action: hubAction }
+// The House tab (house.mjs): the rooms, the pins and what each is doing, in one read; acting goes through the same route the
+// page uses, so a Home Assistant change waits for its card like any other connection write.
+async function houseMap() {
+  const [h, live] = await Promise.all([hub('/api/house'), hub('/api/house/live')])
+  if (h.status !== 200) return text(h.body?.error || `HTTP ${h.status}`, true)
+  const p = h.body.plan, st = live.body?.pins || {}, room = id => p.rooms.find(r => r.id === id)?.name || ''
+  return text(JSON.stringify({ scan: h.body.scan ? 'the user’s own scan' : 'the sample house (no scan added yet)', rooms: p.rooms.map(r => r.name), pins: p.pins.map(x => ({ id: x.id, label: x.label, kind: x.kind, room: room(x.room), ...(x.kind === 'ha' ? { entity: x.target } : {}), now: st[x.id]?.text || '', on: st[x.id]?.on ?? null, ...(st[x.id]?.level != null ? { set_to: st[x.id].level } : {}) })) }))
+}
+const houseAct = ({ pin, action, value } = {}) => acted('/api/house/act', { pin, action, value })
+const HANDLERS = { house_map: houseMap, house_act: houseAct, tv_control: tvControl, attach_file: attachFile, connections_list: connectionsList, connection_call: connectionCall, connection_offer: connectionOffer, hub_read: hubRead, settings_update: settingsUpdate, show_site: showSite, system_info: systemInfo, git_read: gitRead, file_op: fileOp, hub_action: hubAction }
 
 function reply(id, result, error) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) }) + '\n')
