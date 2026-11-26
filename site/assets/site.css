@@ -340,12 +340,15 @@ kbd { display: inline-block; padding: .05em .34em .08em; border-radius: .26em; b
 .tv-get .platform { text-align: center; }
 .tv-get .platform + .platform { margin-top: 6px; }
 /* In development (11-26-2026): the title, then the row of previews right under it, filling the rest of the first screen. */
-.soon .hero-body { padding-top: clamp(40px, 9vh, 110px); }
+/* The pill sits halfway between the top of the screen and the title: the same space above it as below it. */
+.soon .hero-body { --gap: clamp(22px, 5.5vh, 64px); padding-top: var(--gap); }
+.soon .wordmark { margin-top: var(--gap); }
 .soon .wordmark { font-size: clamp(46px, min(13vw, 20vh), 150px); }
 .soon-wall { margin-top: clamp(18px, 4vh, 44px); }
 /* One screen, nothing to scroll (like Quartzi's in-development page): the title at the top, the row of previews taking
    whatever height is left. On a phone the cards are as wide as the screen allows, so the band is only as tall as they are. */
-body:has(.soon) { height: 100svh; overflow: hidden; }
+html:has(.soon), body:has(.soon) { height: 100svh; overflow: hidden; overscroll-behavior: none; scrollbar-width: none; }
+html:has(.soon)::-webkit-scrollbar { display: none; }
 body:has(.soon) main { display: flex; flex-direction: column; height: 100svh; }
 .soon-wall { flex: 1 1 0; min-height: 0; display: flex; align-items: center; margin-bottom: clamp(12px, 3vh, 36px); }
 .soon-wall .wall-band { width: 100%; height: min(100%, 60vw); }
