@@ -12,6 +12,9 @@
 //   connections_list {}             the services in the hub and what each one can do. Never a key.
 //   connection_call { connection, action, params }  runs one action here, with the key added here. A write waits for a card.
 //   connection_offer { id }         shows the user a Connect card. The key goes in the hub's sheet, never in chat.
+//   vaults_list     {}              the password managers (1Password, Bitwarden): added, unlocked, vault names. Never a value.
+//   vault_items     { provider, vault, item? }  item names in a vault, or one item's field names with a ref for each
+//   vault_use       { ref, connection, field? }  puts one saved value into a connection's key. Always waits for a card.
 //   tv_control      { action, … }   LocalHub TV: open an app, switch input, go home, screensaver, say or show text
 //
 // The settings API keeps the previous version in data/hub-settings.prev.json, so every change can
@@ -163,6 +166,39 @@ TOOLS.push(
     },
   },
   {
+    name: 'vaults_list',
+    description: 'List the password managers connected to the hub (1Password, Bitwarden), whether each is unlocked, and its vault names when the user allows that. You never see a saved value, and you never ask for a master password: the user unlocks a manager in its own app or terminal.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'vault_items',
+    description: 'Names inside one vault: with vault, its items; with item too, that item\'s field names, each with a ref to pass to vault_use. Never a value. Cards, bank details and identity documents are left out.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        provider: { type: 'string', description: 'The manager id from vaults_list: onepassword or bitwarden' },
+        vault: { type: 'string', description: 'A vault id from vaults_list' },
+        item: { type: 'string', description: 'An item id from vault_items' },
+      },
+      required: ['provider', 'vault'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'vault_use',
+    description: 'Put one saved value (for example an API key) from a password manager into a connection\'s key field. The hub reads it and hands it straight to that connection\'s own save, which checks it with the service. It always waits for a card: stop and wait, because only the card\'s Allow counts. You never see the value.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'A ref from vault_items, vault:<manager>/<vault>/<item>/<field>' },
+        connection: { type: 'string', description: 'The connection id from connections_list' },
+        field: { type: 'string', description: 'The connection field to fill. Leave out for its key field.' },
+      },
+      required: ['ref', 'connection'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'house_map',
     description: 'The House tab: the user’s home. The model read from their scans (rooms with ids, names, size and floor; furniture with ids, kind, name, room, size in metres and position; the wall colour), what is pinned where (the TV, this computer, Home Assistant lights, switches and thermostats, devices on the home network), each with what it is doing right now, and the devices on the network. Call this first for anything about a room, a thing or a device in the house ("is the living room TV on", "what’s the thermostat at", "name the rooms"), then use its ids with house_act or house_model.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -245,6 +281,7 @@ async function hubRead({ path } = {}) {
   if (/^\/api\/pair\//i.test(plain)) return text('Paired devices don\'t go through hub_read. Pairing is for the user to do at /pair/new on this computer.', true)
   // Exports and sign-in replies stay on the page. connections_list is the agent's way in.
   if (/^\/api\/connections(\/|\?|$)/i.test(plain)) return text('Connections don\'t go through hub_read. Use connections_list and connection_call.', true)
+  if (/^\/api\/vaults(\/|\?|$)/i.test(plain)) return text('Password vaults don\'t go through hub_read. Use vaults_list and vault_items.', true)
   const r = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60e3) })
   if (!/json|text/i.test(r.headers.get('content-type') || '')) return text(`That path returns ${r.headers.get('content-type') || 'no text'}, which hub_read can't show.`, true)
   const body = await r.text()
@@ -322,6 +359,16 @@ const connectionsList = async () => {
   return status === 200 ? text(JSON.stringify(body)) : text(body?.error || `HTTP ${status}`, true)
 }
 const connectionCall = ({ connection, action, params } = {}) => acted('/api/connections/call', { connection, action, params })
+const vaultsList = async () => {
+  const { status, body } = await hub('/api/vaults/agent')
+  return status === 200 ? text(JSON.stringify(body)) : text(body?.error || `HTTP ${status}`, true)
+}
+async function vaultItems({ provider, vault, item } = {}) {
+  const q = new URLSearchParams({ provider: String(provider || ''), vault: String(vault || ''), ...(item ? { item: String(item) } : {}) })
+  const { status, body } = await hub(`/api/vaults/agent/items?${q}`)
+  return status === 200 && body?.ok !== false ? text(JSON.stringify(body)) : text(body?.error || `HTTP ${status}`, true)
+}
+const vaultUse = ({ ref, connection, field } = {}) => acted('/api/vaults/use', { ref, connection, field })
 const connectionOffer = ({ id } = {}) => (/^[a-z0-9-]{1,40}$/.test(String(id)) ? text(`The card is on screen. The user connects it there.\n[connect:${id}]`) : text('id must come from connections_list.', true))
 
 // LocalHub TV (tv.mjs). Every TV showing LocalHub gets the command; tvs:false means none is on right now.
@@ -374,7 +421,7 @@ async function houseModel(args = {}) {
   return text(r.body.changed?.length ? `Changed ${r.body.changed.join(', ')}. The House tab shows it now.` : 'Nothing matched those ids: call house_map for them.')
 }
 const houseAct = ({ pin, action, value } = {}) => acted('/api/house/act', { pin, action, value })
-const HANDLERS = { house_model: houseModel, house_map: houseMap, house_act: houseAct, tv_control: tvControl, attach_file: attachFile, connections_list: connectionsList, connection_call: connectionCall, connection_offer: connectionOffer, hub_read: hubRead, settings_update: settingsUpdate, show_site: showSite, system_info: systemInfo, git_read: gitRead, file_op: fileOp, hub_action: hubAction }
+const HANDLERS = { house_model: houseModel, house_map: houseMap, house_act: houseAct, tv_control: tvControl, attach_file: attachFile, connections_list: connectionsList, connection_call: connectionCall, connection_offer: connectionOffer, vaults_list: vaultsList, vault_items: vaultItems, vault_use: vaultUse, hub_read: hubRead, settings_update: settingsUpdate, show_site: showSite, system_info: systemInfo, git_read: gitRead, file_op: fileOp, hub_action: hubAction }
 
 function reply(id, result, error) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) }) + '\n')
