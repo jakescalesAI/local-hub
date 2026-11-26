@@ -321,6 +321,7 @@ body[data-tab]:not([data-tab="home"]) .head, body[data-tab]:not([data-tab="home"
 <script src="/tabs/desk.js"></script>
 <script src="/tabs/pad.js"></script>
 <script src="/tabs/explorer.js"></script>
+<script src="/tabs/clouddrives.js" onerror="this.remove()"></script>
 <script src="/tabs/setup.js"></script>
 <script src="/tabs/tvsetup.js"></script>
 <script src="/tabs/launcher.js" onerror="this.remove()"></script>
@@ -942,11 +943,13 @@ async function moveItems(root, paths, to) {
 
 async function deleteItems(root, paths, isDir) {
   const what = paths.length > 1 ? `${paths.length} items` : `“${baseName(paths[0])}”`
-  const message = root === 'server'
+  // A signed-in cloud drive has its own bin (Google Drive's trash, OneDrive's recycle bin).
+  const own = root === 'drives' && drives?.find(d => d.online && d.name === String(paths[0] || '').split('/')[0])?.binName
+  const message = own ? `It goes to ${own}, so you can get it back there.` : root === 'server'
     ? 'It moves to /root/.hub-trash on the server, so you can move it back.'
     : `It goes to ${OS.trash} on this computer${/^iCloud\//.test(paths[0] || '') ? ', and iCloud keeps it in Recently Deleted for 30 days' : ''}.`
   if (!(await alertBox({ title: `Delete ${what}${isDir ? ' and everything in it' : ''}?`, message, ok: 'Delete', danger: true }))) return
-  try { const r = await filesPost(root, 'delete', { paths }); hud(`Moved to ${root === 'server' ? 'Server Trash' : BIN}`); reloadDir(root) } catch (e) { showError(e) }
+  try { const r = await filesPost(root, 'delete', { paths }); hud(`Moved to ${own || (root === 'server' ? 'Server Trash' : BIN)}`); reloadDir(root) } catch (e) { showError(e) }
 }
 
 function fileMenu(row, x, y) {

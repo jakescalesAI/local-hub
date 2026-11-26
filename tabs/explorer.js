@@ -11,6 +11,10 @@
     Pictures: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M4 16l4.5-4.5 4 4 2.5-2.5 5 5"/><circle cx="15.5" cy="9" r="1.2"/>', Music: '<path d="M9 18V5.5l10-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', Videos: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M10.5 9.5v5l4-2.5z"/>',
     drive: '<path d="M4 13l3-8h10l3 8v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13h16M8 16.5h.01"/>', folder: '<path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>', cloud: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
     file: '<path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4"/>', zip: '<path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M11 4v2M11 8v2M11 12v2"/>',
+    onedrive: '<path d="M6.5 19h11.5a3.5 3.5 0 0 0 .5-7 5.5 5.5 0 0 0-10.4-1.6A4.3 4.3 0 0 0 6.5 19z"/><path d="M4.6 13.7A4 4 0 0 1 9 9.4"/>', icloud: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
+    dropbox: '<path d="M7 4l5 3.2-5 3.2-5-3.2zM17 4l5 3.2-5 3.2-5-3.2zM2 13.6l5-3.2 5 3.2-5 3.2zM12 13.6l5-3.2 5 3.2-5 3.2zM7.5 18.6 12 21.4l4.5-2.8"/>', gdrive: '<path d="M8.6 3.5h6.8l6.1 10.6-3.4 5.9H5.9l-3.4-5.9z"/><path d="M8.6 3.5l6.1 10.6h6.8M15.4 3.5 9.3 14.1 5.9 20M2.5 14.1h12.2"/>',
+    box: '<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>', webdav: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.6 3.5 5.4 3.5 8.5s-1.1 5.9-3.5 8.5c-2.4-2.6-3.5-5.4-3.5-8.5s1.1-5.9 3.5-8.5z"/>', pcloud: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
+    upload: '<path d="M12 19.5V9M7.5 13.5 12 9l4.5 4.5M5 4.5h14"/>', plus: '<path d="M12 5v14M5 12h14"/>',
     grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>', list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="m9 5 7 7-7 7"/>',
   }
   const EXT = { image: /\.(png|jpe?g|gif|webp|avif|bmp|heic|svg)$/i, video: /\.(mp4|m4v|webm|mov|mkv|avi)$/i, music: /\.(mp3|m4a|wav|ogg|aac|flac)$/i, doc: /\.(pdf|docx?|xlsx?|pptx?|txt|md|csv|rtf|odt|ods|odp|pages|numbers|key|ipynb)$/i, zip: /\.(zip|rar|7z|tar|gz|iso)$/i }
@@ -39,6 +43,7 @@
 .ex-th { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: 18px; overflow: hidden; background: var(--ui-panel, var(--surface)); box-shadow: var(--ui-edge, none); color: var(--label-2); transition: box-shadow .15s; } .ex-th > svg { width: 42px; height: 42px; } .ex-th.folder { color: #6cb6ff; } .ex-th.video { color: #ff8f6b; } .ex-th.music { color: #ff6aa8; } .ex-th.doc { color: #7fd18b; } .ex-th img { width: 100%; height: 100%; object-fit: cover; } .ex-grid .row-line:hover .ex-th, .ex-grid .row-line:focus-visible .ex-th { box-shadow: 0 0 0 3px rgba(255, 255, 255, .9); }
 .ex-grid .t1 { margin-top: 9px; font-size: 14px; font-weight: 600; line-height: 1.3; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } .ex-grid .t2 { font-size: 12px; }
 .ex-list { border-radius: 20px; overflow: hidden; background: var(--ui-panel, var(--surface)); box-shadow: var(--ui-edge, none); } .ex-list .row::before { left: 56px !important; } .ex-list .row-line { display: grid; grid-template-columns: 30px minmax(0, 1fr) 130px 110px 90px; gap: 14px; min-height: 48px; padding: 6px 18px; font-size: 14px; } .ex-list .row-line > svg, .ex-list .ic { width: 22px; height: 22px; color: var(--label-2); } .ex-list .ic svg { width: 100%; height: 100%; } .ex-list .t1 { font-size: 15px; font-weight: 600; } .ex-list em { font-style: normal; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ex-list em.r { text-align: right; } .ex-hd { display: grid; grid-template-columns: 30px minmax(0, 1fr) 130px 110px 90px; gap: 14px; padding: 12px 18px 8px; font-size: 12px; font-weight: 600; color: var(--label-2); } .ex-hd button { font: inherit; color: inherit; text-align: left; } .ex-hd button.on { color: var(--label); } .ex-hd button.r { text-align: right; }
+.ex-tool button span { margin-left: 6px; } .ex-tool button:has(span) { display: flex; align-items: center; } .ex-add { border: 1.5px dashed var(--sep); background: none !important; box-shadow: none !important; } .ex.ex-drop section { outline: 2.5px dashed var(--blue); outline-offset: 8px; border-radius: 18px; }
 .ex-none { padding: 50px 20px; text-align: center; color: var(--label-2); } .ex-foot { margin-top: 18px; font-size: 13px; color: var(--label-2); }
 html[data-tvlook] .page:has(.ex) .head .updated, .page:has(.ex) #main > .widgets { display: none; }
 #exview { position: fixed; z-index: 210; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: rgba(5, 6, 8, .94); color: #fff; } #exview header { display: flex; align-items: center; gap: 12px; padding: 18px 22px; font-size: 16px; font-weight: 600; } #exview header b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #exview button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; } #exview button:hover { background: #f2f2f5; color: #000; } #exview button svg { width: 22px; height: 22px; } #exview main { position: relative; display: grid; place-items: center; min-height: 0; padding: 0 76px 26px; } #exview :is(img, video) { max-width: 100%; max-height: 100%; border-radius: 12px; object-fit: contain; min-height: 0; } #exview video { width: 100%; height: 100%; } #exview audio { width: min(560px, 90%); } #exview iframe { width: 100%; height: 100%; border: 0; border-radius: 12px; background: #fff; } #exview .p { position: absolute; left: 16px; } #exview .n { position: absolute; right: 16px; }
@@ -68,17 +73,23 @@ html[data-tvlook] .page:has(.ex) .head .updated, .page:has(.ex) #main > .widgets
     const dirs = l.filter(e => e.dir).length
     return chips + (!shown.length ? `<div class="ex-none">${l.length ? 'Nothing of that kind in here.' : 'This folder is empty.'}</div>` : S.view === 'list' ? `<div class="ex-list">${head}${body}</div>` : `<div class="ex-grid">${body}</div>`) + (l.length ? `<div class="ex-foot">${filters ? `${dirs} folder${dirs === 1 ? '' : 's'}, ${l.length - dirs} file${l.length - dirs === 1 ? '' : 's'}` : `${l.length} file${l.length === 1 ? '' : 's'}, newest first`}</div>` : '')
   }
-  const driveName = e => (e.type === 'iCloud' ? e.label : e.label && e.label !== e.name ? `${e.label} (${e.name})` : e.name)
+  const isCloud = d => !!d.cloud || d.type === 'iCloud'
+  const driveName = e => (isCloud(e) ? e.label || e.name : e.label && e.label !== e.name ? `${e.label} (${e.name})` : e.name)
+  const driveIcon = d => (isCloud(d) ? IC[d.cloud || 'icloud'] || IC.cloud : IC.drive)
+  const driveOn = (d, at, ps) => !virtual && (at === d.name || (at.startsWith(`${d.name}/`) && !ps.some(p => at === p.path || at.startsWith(`${p.path}/`))))
+  // What a cloud drive's card says under its name: its space, else who it's signed in as, else where it lives.
+  const cloudSub = d => (d.error ? d.error : d.size ? `${size(d.free)} free of ${size(d.size)}` : d.online ? d.account || 'Signed in' : 'Synced to this computer')
   function side() {
     const at = fsPath.drives, b = (id, ic, t, on) => `<button type="button" data-ex="${esc(id)}" class="${on ? 'on' : ''}">${svg(ic)}<span>${esc(t)}</span></button>`
     const under = (p, deep) => !virtual && (at === p || (deep && at.startsWith(`${p}/`)))
     const ps = places?.places || []
-    return `<nav class="ex-side" aria-label="Places">${b('home', IC.home, 'Home', virtual === 'home')}${b('recent', IC.recent, 'Recent', virtual === 'recent')}<h4>Folders</h4>${ps.map(p => b(`go:${p.path}`, IC[p.id] || IC.folder, p.id, under(p.path, true))).join('')}<h4>Media</h4>${MEDIA.map(([k, t, ic]) => b(`all:${k}`, IC[ic], `All ${t.toLowerCase()}`, virtual === `all:${k}`)).join('')}<h4>This computer</h4>${(drives || []).map(d => b(`go:${d.type === 'iCloud' ? 'iCloud' : d.name}`, d.type === 'iCloud' ? IC.cloud : IC.drive, driveName(d), !virtual && (at === d.name || (at.startsWith(`${d.name}/`) && !ps.some(p => at === p.path || at.startsWith(`${p.path}/`)))))).join('')}</nav>`
+    return `<nav class="ex-side" aria-label="Places">${b('home', IC.home, 'Home', virtual === 'home')}${b('recent', IC.recent, 'Recent', virtual === 'recent')}<h4>Folders</h4>${ps.map(p => b(`go:${p.path}`, IC[p.id] || IC.folder, p.id, under(p.path, true))).join('')}<h4>Media</h4>${MEDIA.map(([k, t, ic]) => b(`all:${k}`, IC[ic], `All ${t.toLowerCase()}`, virtual === `all:${k}`)).join('')}<h4>This computer</h4>${(drives || []).filter(d => !isCloud(d)).map(d => b(`go:${d.name}`, IC.drive, driveName(d), driveOn(d, at, ps))).join('')}<h4>Cloud</h4>${(drives || []).filter(isCloud).map(d => b(`go:${d.name}`, driveIcon(d), driveName(d), driveOn(d, at, ps))).join('')}${b('cloud:manage', IC.plus, 'Cloud drives…', false)}</nav>`
   }
   function bar(title) {
     const parts = virtual ? [] : fsPath.drives.split('/').filter(Boolean)
     const crumbs = virtual ? `<button type="button">${esc(title)}</button>` : parts.map((n, i) => `${i ? '<i>›</i>' : ''}<button type="button" data-ex="go:${esc(parts.slice(0, i + 1).join('/'))}">${esc(i ? n : drives?.find(d => d.name === n)?.label || n)}</button>`).join('')
-    const tools = virtual === 'home' ? '' : `<div class="ex-tool" role="group" aria-label="Sort">${SORTS.map(([k, t]) => `<button type="button" data-ex="sort:${k}" class="${S.sort === k ? 'on' : ''}">${t}</button>`).join('')}</div><div class="ex-tool" role="group" aria-label="View">${[['grid', 'Pictures'], ['list', 'List']].map(([k, t]) => `<button type="button" data-ex="view:${k}" class="${S.view === k ? 'on' : ''}" aria-label="${t}" title="${t}">${svg(IC[k])}</button>`).join('')}</div>`
+    const up = !virtual && fsPath.drives ? `<div class="ex-tool"><button type="button" data-ex="upload" title="Upload files here (or drop them on the page)">${svg(IC.upload)}<span>Upload</span></button></div>` : ''
+    const tools = virtual === 'home' ? '' : `${up}<div class="ex-tool" role="group" aria-label="Sort">${SORTS.map(([k, t]) => `<button type="button" data-ex="sort:${k}" class="${S.sort === k ? 'on' : ''}">${t}</button>`).join('')}</div><div class="ex-tool" role="group" aria-label="View">${[['grid', 'Pictures'], ['list', 'List']].map(([k, t]) => `<button type="button" data-ex="view:${k}" class="${S.view === k ? 'on' : ''}" aria-label="${t}" title="${t}">${svg(IC[k])}</button>`).join('')}</div>`
     return `<div class="ex-bar"><div class="ex-path">${crumbs}</div>${tools}</div>`
   }
   function homeHtml() {
@@ -91,7 +102,8 @@ html[data-tvlook] .page:has(.ex) .head .updated, .page:has(.ex) #main > .widgets
     S.view = was
     S.sort = keepSort
     return `<h3>Folders</h3><div class="ex-places">${ps.map(p => `<button type="button" class="ex-place" data-ex="go:${esc(p.path)}">${svg(IC[p.id] || IC.folder)}<b>${esc(p.id)}</b><span>${p.count == null ? '' : `${p.count} item${p.count === 1 ? '' : 's'}`}</span></button>`).join('')}</div>`
-      + `<h3>This computer</h3><div class="ex-places">${(drives || []).map(d => `<button type="button" class="ex-place" data-ex="go:${d.type === 'iCloud' ? 'iCloud' : esc(d.name)}">${svg(d.type === 'iCloud' ? IC.cloud : IC.drive)}<b>${esc(driveName(d))}</b>${d.size ? `<u><i style="width:${Math.round(100 * (1 - d.free / d.size))}%"></i></u><span>${size(d.free)} free of ${size(d.size)}</span>` : '<span></span>'}</button>`).join('')}</div>`
+      + `<h3>This computer</h3><div class="ex-places">${(drives || []).filter(d => !isCloud(d)).map(d => `<button type="button" class="ex-place" data-ex="go:${esc(d.name)}">${svg(IC.drive)}<b>${esc(driveName(d))}</b>${d.size ? `<u><i style="width:${Math.round(100 * (1 - d.free / d.size))}%"></i></u><span>${size(d.free)} free of ${size(d.size)}</span>` : '<span></span>'}</button>`).join('')}</div>`
+      + `<h3>Cloud</h3><div class="ex-places">${(drives || []).filter(isCloud).map(d => `<button type="button" class="ex-place" data-ex="go:${esc(d.name)}">${svg(driveIcon(d))}<b>${esc(driveName(d))}</b>${d.size ? `<u><i style="width:${Math.round(100 * (1 - d.free / d.size))}%"></i></u>` : ''}<span>${esc(cloudSub(d))}</span></button>`).join('')}<button type="button" class="ex-place ex-add" data-ex="cloud:manage">${svg(IC.plus)}<b>Connect a drive</b><span>Google Drive, OneDrive, Dropbox, WebDAV</span></button></div>`
       + (recent ? `<h3>Recent</h3>${recent}` : places ? '' : '<div class="ex-none">Looking…</div>')
   }
   async function loadPlaces() { try { places = await filesApi('drives', 'places') } catch { places = { places: [], recent: [] } } if (env === 'drives') render() }
@@ -123,6 +135,8 @@ html[data-tvlook] .page:has(.ex) .head .updated, .page:has(.ex) #main > .widgets
     e.stopPropagation()
     const [k, ...r] = id.split(':'), d = r.join(':')
     if (k === 'sort' || k === 'view' || k === 'kind') { S[k] = d; if (k !== 'kind') keep(); return render() }
+    if (k === 'cloud') return window.HUB_CLOUD?.open()
+    if (k === 'upload') return pick()
     S.kind = 'all'
     if (k === 'go') { virtual = ''; return loadDir('drives', d) }
     virtual = id
@@ -153,5 +167,36 @@ html[data-tvlook] .page:has(.ex) .head .updated, .page:has(.ex) #main > .widgets
     e.preventDefault()
     e.stopImmediatePropagation()
   }, true)
-  window.HubFiles = { render: render_ }
+  // Files from this computer into the open folder: the Upload button, or dropped on the page. A name that's taken gets " (2)".
+  let input = null
+  function pick() {
+    input ||= Object.assign(document.createElement('input'), { type: 'file', multiple: true, hidden: true })
+    input.onchange = () => { const l = [...input.files]; input.value = ''; upload(l) }
+    if (!input.isConnected) document.body.append(input)
+    input.click()
+  }
+  async function upload(files) {
+    const dir = fsPath.drives
+    if (!dir || !files.length) return
+    const bad = []
+    let done = 0
+    for (const [i, f] of files.entries()) {
+      hud(files.length > 1 ? `Uploading ${i + 1} of ${files.length}…` : `Uploading ${f.name}…`)
+      try {
+        const r = await fetch(`/api/files/drives/upload?${new URLSearchParams({ path: dir, name: f.name, rename: '1' })}`, { method: 'POST', headers: { 'x-hub': '1', 'content-type': 'application/octet-stream' }, body: f })
+        const out = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(out.error || `${r.status} ${r.statusText}`)
+        done++
+      } catch (e) { bad.push(`${f.name}: ${e.message}`) }
+    }
+    if (done) hud(done === 1 ? 'Uploaded' : `Uploaded ${done} files`)
+    if (fsPath.drives === dir) reloadDir('drives')
+    if (bad.length) showError(new Error(bad.join('\n')))
+  }
+  const osFiles = e => env === 'drives' && !virtual && fsPath.drives && e.dataTransfer?.types?.includes('Files') && !e.dataTransfer.types.includes(DRAG_TYPE)
+  const zone = on => document.querySelector('.ex')?.classList.toggle('ex-drop', on)
+  document.addEventListener('dragover', e => { if (!osFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; zone(true) })
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) zone(false) })
+  document.addEventListener('drop', e => { if (!osFiles(e)) return; e.preventDefault(); zone(false); upload([...e.dataTransfer.files]) })
+  window.HubFiles = { render: render_, upload }
 })()
