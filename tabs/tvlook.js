@@ -2569,12 +2569,14 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     const tabs = [...seg.querySelectorAll('button[data-env]')].filter(b => !b.hidden && b.style.display !== 'none')
     const item = (key, ic, label, on) => `<button type="button" data-rail="${esc(key)}" class="${on ? 'on' : ''}" aria-label="${esc(label)}"${on ? ' aria-current="page"' : ''}>${svg(IC[ic])}<span>${esc(label)}</span></button>`
     const name = b => (b.firstChild?.textContent || b.textContent).trim()
-    const tabItem = b => item(`tab:${b.dataset.env}`, TAB_IC[b.dataset.env] || 'tab', name(b), isOn(b) && !chat && !set.classList.contains('on') && !mirror.classList.contains('on') && !phone.classList.contains('on') && !sync.classList.contains('on') && !window.HubBrowser?.isOpen?.())
+    // TV and Phone are part of Devices: its item stays lit while either panel is open.
+    const inDevices = b => b.dataset.env === 'devices' && (mirror.classList.contains('on') || phone.classList.contains('on'))
+    const tabItem = b => item(`tab:${b.dataset.env}`, TAB_IC[b.dataset.env] || 'tab', name(b), !chat && !set.classList.contains('on') && (inDevices(b) || (isOn(b) && !mirror.classList.contains('on') && !phone.classList.contains('on') && !sync.classList.contains('on') && !window.HubBrowser?.isOpen?.())))
     const at = k => tabs.find(b => b.dataset.env === k), rest = tabs.filter(b => !['home', 'drives'].includes(b.dataset.env))
     const html = `<img src="${hubIcon}" alt=""><div class="mid">`
       + (at('home') ? tabItem(at('home')) : '')
       + (window.HubBrowser ? item('browser', 'globe', 'Browser', sync.classList.contains('on') || !!window.HubBrowser.isOpen?.()) : '') + item('assistant', 'mic', 'Assistant', chat && !set.classList.contains('on'))
-      + item('phone', 'phone', 'Phone', phone.classList.contains('on')) + item('tv', 'tv', 'TV', mirror.classList.contains('on'))
+      + (at('devices') ? '' : item('phone', 'phone', 'Phone', phone.classList.contains('on')) + item('tv', 'tv', 'TV', mirror.classList.contains('on')))
       + (at('drives') ? tabItem(at('drives')) : '') + rest.map(tabItem).join('')
       + '</div>' + item('overlay', panel.classList.contains('on') ? 'sideclose' : 'sideopen', panel.classList.contains('on') ? 'Close sidebar' : 'Sidebar', false) + item('settings', 'gear', 'Settings', set.classList.contains('on'))
     if (rail._html === html) return
@@ -2616,6 +2618,11 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     setTimeout(paintRail, 60)
   })
   for (const ev of ['hub-browser-state', 'hub-chat-state']) document.addEventListener(ev, () => paintRail())
+  // The Devices tab opens the TV and Phone panels from its own cards.
+  window.HubPanels = {
+    tv: () => { closeSettings(); window.HubChat?.close(); openMirror(); paintRail(); setTimeout(paintRail, 60) },
+    phone: () => { closeSettings(); window.HubChat?.close(); openPhone(); paintRail(); setTimeout(paintRail, 60) },
+  }
   new MutationObserver(paintRail).observe(seg, { subtree: true, childList: true, attributes: true, characterData: true })
 
   // ── the navbar (phone, iPad) ──

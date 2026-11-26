@@ -6,6 +6,12 @@
   const S = { devices: null, networks: [], hubUrls: [], tools: {}, at: 0, error: '', showHidden: false }
   const css = document.createElement('style')
   css.textContent = `
+.dv-big { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 0 0 22px; }
+.dv-open { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border: 0; border-radius: 16px; background: var(--surface); color: var(--label); text-align: left; font: inherit; cursor: pointer; }
+.dv-open:hover { background: var(--fill-2, rgba(255,255,255,.12)); }
+.dv-open svg { flex: none; width: 34px; height: 34px; padding: 8px; border-radius: 10px; background: var(--fill); stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.dv-open b { display: block; font-size: 17px; font-weight: 600; letter-spacing: -0.022em; }
+.dv-open span { display: block; font-size: 13px; color: var(--label-2); letter-spacing: -0.006em; }
 .dv-nets { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 0 0 22px; }
 .dv-net { background: var(--surface); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dv-net.off { opacity: .62; }
@@ -99,7 +105,12 @@
     const on = shown.filter(d => d.online), off = shown.filter(d => !d.online)
     const notes = (S.tools.notes || []).map(n => `<div class="notice">${esc(n)}</div>`).join('')
     const noTs = S.tools.tailscale === false ? '<div class="notice">Tailscale isn’t installed on this computer, so no tailnet shows here. <a href="https://tailscale.com/download" target="_blank" rel="noopener noreferrer">Get Tailscale</a></div>' : ''
-    return `<div class="dv-page"><div class="dv-nets">${S.networks.map(netCard).join('')}</div>${noTs}${notes}
+    // The TV and the phone first: each opens its own panel (in tvlook.js) for setting up, mirroring and the remote.
+    const big = window.HubPanels ? `<div class="dv-big">
+      <button class="dv-open" data-dv-panel="tv"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><div><b>TV</b><span>See the TV, use it as a remote, set one up</span></div></button>
+      <button class="dv-open" data-dv-panel="phone"><svg viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.4"/><path d="M11 18.5h2"/></svg><div><b>Phone</b><span>LocalHub on your phone, and pairing it</span></div></button>
+    </div>` : ''
+    return `<div class="dv-page">${big}<div class="dv-nets">${S.networks.map(netCard).join('')}</div>${noTs}${notes}
       <div class="dv-actions"><button class="hw-btn solid" data-dv-connect>Connect a Device</button><button class="hw-btn" data-dv-refresh>Look Again</button>${hidden.length ? `<button class="hw-btn" data-dv-hidden>${S.showHidden ? 'Hide' : 'Show'} Forgotten (${hidden.length})</button>` : ''}</div>
       ${group('dv-on', 'Online', '', on.map(row))}${group('dv-off', 'Offline', '', off.map(row))}${S.showHidden ? group('dv-hidden', 'Forgotten', 'These stay off the list until you show them again.', hidden.map(row)) : ''}
       ${!shown.length ? '<div class="notice">No devices yet. Connect one to see it here.</div>' : ''}</div>`
@@ -213,6 +224,7 @@
     if (t.dataset.dv) openDevice(t.dataset.dv)
     else if ('dvConnect' in t.dataset) openConnect()
     else if ('dvRefresh' in t.dataset) { hud('Looking…'); load(true) }
+    else if (t.dataset.dvPanel) window.HubPanels?.[t.dataset.dvPanel]?.()
     else if ('dvHidden' in t.dataset) { S.showHidden = !S.showHidden; repaint() }
   })
 
