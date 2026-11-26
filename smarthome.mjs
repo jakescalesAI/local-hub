@@ -207,7 +207,21 @@ function reachable(host, ports = [445, 3389, 22, 5900], timeout = 700) {
   }))).then(r => r.some(Boolean))
 }
 
-export const realIo = { kasaSend, kasaDiscover, shellyGet, shellyGen, udpSend, reachable }
+// Home Assistant on the home network, before it is connected: its usual name, then every address the network table
+// knows, on its port 8123. Home Assistant's own page says so in /manifest.json. -> 'http://…:8123' or ''
+async function findHa(addresses = []) {
+  const looks = async base => {
+    try {
+      const r = await fetch(`${base}/manifest.json`, { signal: AbortSignal.timeout(1500) })
+      const j = await r.json()
+      return /home assistant/i.test(`${j.name} ${j.short_name}`) ? base : ''
+    } catch { return '' }
+  }
+  const tries = ['http://homeassistant.local:8123', ...addresses.filter(a => /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(a)).map(a => `http://${a}:8123`)]
+  const found = await Promise.all(tries.slice(0, 64).map(looks))
+  return found.find(Boolean) || ''
+}
+export const realIo = { kasaSend, kasaDiscover, shellyGet, shellyGen, udpSend, reachable, findHa }
 
 // ---------- the module ----------
 // hub(path, init) -> { status, body } talks to this hub (Connections); io does the home-network calls. Both can be stubbed.
@@ -271,10 +285,20 @@ export function createSmart({ file, hub, io = realIo }) {
     return body
   }
 
+  // Looked for at most once a minute, and only while it isn't connected.
+  let haLook = { at: 0, found: '' }
+  async function lookForHa() {
+    if (!io.findHa || Date.now() - haLook.at < 60e3) return haLook.found
+    haLook.at = Date.now()
+    const table = await hub('/api/house/devices').then(r => (r.body?.devices || []).map(d => d.ip).filter(Boolean)).catch(() => [])
+    haLook.found = await io.findHa(table).catch(() => '')
+    return haLook.found
+  }
   async function list({ sensors = false } = {}) {
     const [ha, local] = await Promise.all([haStates(), Promise.all(read().map(localState))])
     const things = [...ha.states.map(s => fromHa(s, { sensors })).filter(Boolean), ...local]
-    return { things, ha: { connected: ha.connected, ...(ha.error ? { error: ha.error } : {}) }, local: read() }
+    const found = ha.connected ? '' : await lookForHa()
+    return { things, ha: { connected: ha.connected, ...(ha.error ? { error: ha.error } : {}), ...(found ? { found } : {}) }, local: read() }
   }
 
   async function find(id) {

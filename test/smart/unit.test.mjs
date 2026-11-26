@@ -176,3 +176,23 @@ test('House pins can point at a smart-home thing', () => {
   ] })
   assert.deepEqual(p.pins.map(x => x.target), ['ha:cover.garage_door', 'kasa:kasa-1a2b3c'])
 })
+
+test('Home Assistant on the network but not connected yet is found, and looked for only while it isn’t connected', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'smart-find-')), 'smart.json')
+  let looked = 0, connected = false
+  const hub = async p => {
+    if (p === '/api/house/devices') return { status: 200, body: { devices: [{ ip: '192.168.4.50' }] } }
+    if (p === '/api/connections/call') return connected ? { status: 200, body: { data: [] } } : { status: 404, body: { error: 'not connected' } }
+    return { status: 404, body: {} }
+  }
+  const io = { findHa: async ips => { looked++; return ips.includes('192.168.4.50') ? 'http://192.168.4.50:8123' : '' } }
+  const smart = createSmart({ file, hub, io })
+  const off = await smart.list()
+  assert.equal(off.ha.connected, false)
+  assert.equal(off.ha.found, 'http://192.168.4.50:8123')
+  await smart.list()
+  assert.equal(looked, 1, 'looked once a minute at most')
+  connected = true
+  const on = await createSmart({ file, hub, io }).list()
+  assert.equal(on.ha.found, undefined)
+})
