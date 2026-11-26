@@ -281,7 +281,14 @@ test('House: a model keeps only sane walls, rooms, furniture and colours, and it
   assert.deepEqual(m.objects.map(o => [o.kind, o.size[2], o.turn]), [['tv', 8, 0], ['box', 1, 0]])
   assert.deepEqual(m.style, { walls: '#b7c9ae', caps: '#6f6a65', theme: 'auto' })
   // A grid whose runs don't add up to its size is dropped, not drawn wrong.
-  assert.equal(cleanModel({ grid: { w: 3, h: 2, rle: [1, 5] } }).grid.w, 0)
+  assert.equal(cleanModel({ grid: { w: 3, h: 2, rle: [1, 5] } }).grids[0].w, 0)
+  // A model from before storeys is one storey; each thing keeps which storey it is on.
+  assert.deepEqual(m.levels, [{ floor: -1.3, name: 'Home' }])
+  assert.equal(m.grids[0].w, 3)
+  const two = cleanModel({ levels: [{ floor: -3, name: 'Basement' }, { floor: 0, name: 'Main floor' }], main: 1, objects: [{ id: 'o1', level: 1, kind: 'bed', at: [0, 0], size: [2, 1.6, 0.6] }, { id: 'o2', level: 7, kind: 'bed', at: [0, 0], size: [1, 1, 1] }], rooms: [{ id: 'r1', level: 0, name: 'Den', walls: '#AABBCC', at: [0, 0] }] })
+  assert.equal(two.floor, 0)
+  assert.deepEqual(two.objects.map(o => o.level), [1, 0])
+  assert.equal(two.rooms[0].walls, '#aabbcc')
   // A pin made by linking a thing keeps which thing it belongs to.
   assert.equal(cleanPlan({ pins: [{ id: 'pin-o1', kind: 'tv', pos: [0, 0, 0], obj: 'o1' }] }).pins[0].obj, 'o1')
 })

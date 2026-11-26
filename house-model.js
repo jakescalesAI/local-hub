@@ -5,12 +5,14 @@
 //   build(THREE, model)          -> Group    draws it
 //
 // A model is plain JSON, kept in the plan (house.mjs checks it) and edited by the page and by the Assistant:
-//   { v: 1, angle, floor, height,                     the walls' main direction (radians), floor level and wall height (m)
-//     grid: { x0, z0, cell, w, h, rle },              which room each cell of the floor is in (0 = outside), in the model's frame
-//     walls:   [{ id, a: [u, v], b: [u, v] }],        straight walls, 12 cm thick, in the model's frame
-//     rooms:   [{ id, name, floor, at: [u, v], area }],   floor: wood | tile | stone | carpet | concrete
-//     objects: [{ id, kind, at: [u, v], size: [w, d, h], turn }] }   kind: one of KINDS
+//   { v: 2, angle, floor, height,                     the walls' main direction (radians), the main floor's level, wall height (m)
+//     levels:  [{ floor, name }],                     each storey, lowest first: its floor's height in the world
+//     grids:   [{ x0, z0, cell, w, h, rle }],         per storey: which room each cell of its floor is in (room index + 1, 0 = none)
+//     walls:   [{ id, level, a: [u, v], b: [u, v] }], straight walls, 12 cm thick, in the model's frame
+//     rooms:   [{ id, level, name, floor, walls?, at: [u, v], area }],   floor: wood | tile | stone | carpet | concrete; walls: #rrggbb
+//     objects: [{ id, level, kind, at: [u, v], size: [w, d, h], turn }] }   kind: one of KINDS; turn: which way its front faces
 // The model's frame (u, v) is the world turned so the walls run along the axes: world x = u·cos a − v·sin a, z = u·sin a + v·cos a.
+// A thing's front faces +v at turn 0, +u at 1, −v at 2, −u at 3.
 
 export const KINDS = ['sofa', 'sectional', 'armchair', 'bed', 'table', 'coffeetable', 'desk', 'chair', 'stool', 'counter', 'stove', 'sink', 'fridge', 'cabinet', 'dresser', 'nightstand', 'shelf', 'tv', 'monitor', 'speaker', 'toilet', 'bath', 'shower', 'basin', 'washer', 'dryer', 'plant', 'lamp', 'rug', 'stairs', 'box']
 export const FLOORS = ['wood', 'tile', 'stone', 'carpet', 'concrete']
@@ -22,36 +24,135 @@ const ROOM_CELL = 0.1 // the grid rooms are kept on
 export function analyse(THREE, meshes, old = null) {
   const tris = triangles(THREE, meshes)
   if (tris.n < 50) throw new Error('The scan has too little in it to read walls from.')
-  const { floor, height } = levels(tris)
-  const angle = mainAngle(tris, floor)
+  const floors = storeys(tris)
+  const main = floors.reduce((m, f, i) => (f.area > floors[m].area ? i : m), 0)
+  const angle = mainAngle(tris, floors[main].floor)
   const c = Math.cos(angle), s = Math.sin(angle)
   const U = (x, z) => x * c + z * s, V = (x, z) => -x * s + z * c
 
-  // Everything on a 5 cm grid, in the model's frame.
+  // Everything on a 5 cm grid, in the model's frame; every storey on the same grid.
   let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity
   for (let i = 0; i < tris.n; i++) { const u = U(tris.cx[i], tris.cz[i]), v = V(tris.cx[i], tris.cz[i]); if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v }
   u0 -= 0.3; v0 -= 0.3; u1 += 0.3; v1 += 0.3
   const W = Math.ceil((u1 - u0) / CELL), H = Math.ceil((v1 - v0) / CELL)
   if (W * H > 4e6) throw new Error('The scans cover too big an area to read: line them up first.')
-  const wallU = new Float32Array(W * H), wallV = new Float32Array(W * H), floorA = new Float32Array(W * H), topA = new Float32Array(W * H), topY = new Float32Array(W * H)
+  const gu = new Int32Array(tris.n), gv = new Int32Array(tris.n), nu = new Float32Array(tris.n), nv = new Float32Array(tris.n)
   for (let i = 0; i < tris.n; i++) {
-    const y = tris.cy[i] - floor, a = tris.area[i], ny = tris.ny[i]
-    const gu = Math.floor((U(tris.cx[i], tris.cz[i]) - u0) / CELL), gv = Math.floor((V(tris.cx[i], tris.cz[i]) - v0) / CELL)
-    if (gu < 0 || gv < 0 || gu >= W || gv >= H) continue
-    const k = gv * W + gu
-    if (Math.abs(ny) < 0.25 && y > 0.9 && y < Math.min(2.1, height - 0.15)) {
-      // A wall: its face points across it. Which way it runs decides which list it is in.
-      const nu = U(tris.nx[i], tris.nz[i]), nv = V(tris.nx[i], tris.nz[i])
-      if (Math.abs(nv) > Math.abs(nu)) wallU[k] += a; else wallV[k] += a // runs along u / along v
-    } else if (ny > 0.8 && Math.abs(y) < 0.12) floorA[k] += a
-    else if (ny > 0.7 && y > 0.18 && y < 2.0) { topA[k] += a; if (y > topY[k]) topY[k] = y }
+    gu[i] = Math.floor((U(tris.cx[i], tris.cz[i]) - u0) / CELL); gv[i] = Math.floor((V(tris.cx[i], tris.cz[i]) - v0) / CELL)
+    nu[i] = U(tris.nx[i], tris.nz[i]); nv[i] = V(tris.nx[i], tris.nz[i])
   }
-  const wallsRaw = [...runs(wallU, W, H, 'u', u0, v0), ...runs(wallV, W, H, 'v', u0, v0)]
-  const found = snap(wallsRaw).map(w => ({ a: w.a.map(r2), b: w.b.map(r2) }))
-  const { grid, rooms, walls } = findRooms(found, floorA, topA, W, H, u0, v0, old, angle)
-  const objects = findObjects(topA, topY, wallU, wallV, W, H, u0, v0)
-  // Drawn walls are one height for every home, like a model cut open; the measured height is kept for reference.
-  return { v: 1, angle: r3(angle), floor: r3(floor), height: 2.4, measured: r2(height), grid, walls, rooms, objects, ...(old?.style ? { style: old.style } : {}) }
+  const levels = [], grids = [], walls = [], rooms = [], objects = []
+  floors.forEach((f, L) => {
+    const top = L + 1 < floors.length ? floors[L + 1].floor - 0.05 : Infinity, height = Math.min(3.4, top - f.floor)
+    const wallU = new Float32Array(W * H), wallV = new Float32Array(W * H), floorA = new Float32Array(W * H), topA = new Float32Array(W * H), topY = new Float32Array(W * H)
+    for (let i = 0; i < tris.n; i++) {
+      if (tris.cy[i] >= top || gu[i] < 0 || gv[i] < 0 || gu[i] >= W || gv[i] >= H) continue
+      const y = tris.cy[i] - f.floor, a = tris.area[i], ny = tris.ny[i], k = gv[i] * W + gu[i]
+      if (y < -0.2) continue
+      if (Math.abs(ny) < 0.25 && y > 0.9 && y < Math.min(2.1, height - 0.15)) { if (Math.abs(nv[i]) > Math.abs(nu[i])) wallU[k] += a; else wallV[k] += a }
+      else if (Math.abs(ny) > 0.8 && Math.abs(y) < 0.12) floorA[k] += a
+      else if (ny > 0.7 && y > 0.18 && y < Math.min(2.6, height)) { topA[k] += a; if (y > topY[k]) topY[k] = y }
+    }
+    const found = snap([...runs(wallU, W, H, 'u', u0, v0), ...runs(wallV, W, H, 'v', u0, v0)]).map(w => ({ a: w.a.map(r2), b: w.b.map(r2) }))
+    // Names from the last model stay with the room at the same spot on the same storey.
+    const oldHere = old ? { angle: old.angle, rooms: (old.rooms || []).filter(r => Math.abs((old.levels?.[r.level ?? 0]?.floor ?? old.floor) - f.floor) < 1) } : null
+    const got = findRooms(found, floorA, topA, W, H, u0, v0, oldHere, angle)
+    const base = rooms.length
+    got.rooms.forEach((r, i) => rooms.push({ ...r, id: `r${base + i + 1}`, level: L }))
+    grids.push({ ...got.grid, rle: got.grid.rle.map((n, i) => (i % 2 === 0 && n ? n + base : n)) })
+    for (const wl of got.walls) walls.push({ id: `w${walls.length + 1}`, level: L, a: wl.a, b: wl.b })
+    for (const o of findObjects(topA, topY, wallU, wallV, W, H, u0, v0)) objects.push({ ...o, id: `o${objects.length + 1}`, level: L })
+    levels.push({ floor: r3(f.floor), name: '' })
+  })
+  // Storeys are named from the main one: the basement below it, upstairs above.
+  levels.forEach((l, i) => { l.name = i === main ? (levels.length > 1 ? 'Main floor' : 'Home') : i < main ? (main - i === 1 ? 'Basement' : `Lower level ${main - i}`) : (i - main === 1 ? 'Upstairs' : `Floor ${i - main + 1}`) })
+  const M = { v: 2, angle: r3(angle), floor: levels[main].floor, main, height: 2.4, levels, grids, walls, rooms, objects, ...(old?.style ? { style: old.style } : {}) }
+  for (const o of M.objects) o.turn = faceOf(M, o)
+  return M
+}
+
+// Storeys: the floor heights with a lot of flat area facing up (or down: scans flip faces), at least 2 m apart, each with
+// walls above it. Lowest first.
+function storeys(T) {
+  const bins = new Map()
+  for (let i = 0; i < T.n; i++) if (Math.abs(T.ny[i]) > 0.9) { const k = Math.round(T.cy[i] / 0.05); bins.set(k, (bins.get(k) || 0) + T.area[i]) }
+  const near = k => (bins.get(k - 1) || 0) + (bins.get(k) || 0) + (bins.get(k + 1) || 0)
+  const cand = [...bins.keys()].map(k => [k * 0.05, near(k)]).sort((p, q) => q[1] - p[1])
+  const top = cand[0]?.[1] || 0, out = []
+  for (const [y, a] of cand) {
+    if (a < top * 0.08 || out.length >= 4) break
+    if (out.some(f => Math.abs(f.floor - y) < 2.0)) continue
+    // A floor has walls standing on it; a ceiling or a flat roof seen from inside doesn't.
+    let wall = 0
+    for (let i = 0; i < T.n; i++) if (Math.abs(T.ny[i]) < 0.25 && T.cy[i] > y + 0.9 && T.cy[i] < y + 1.9) wall += T.area[i]
+    if (wall < a * 0.15) continue
+    // Of a floor and the ceiling just above it, the floor is the lower.
+    out.push({ floor: y, area: a })
+  }
+  if (!out.length) { const { floor } = levels(T); out.push({ floor, area: 1 }) }
+  return out.sort((p, q) => p.floor - q.floor)
+}
+
+// The most each kind of thing can measure (long side, short side, height): a box drawn around something in a picture,
+// or a scan that ran two pieces together, is cut down to a real size for its kind, keeping which way it runs.
+const LARGEST = { sofa: [2.8, 1.05, 0.9], sectional: [3.3, 2.5, 0.9], armchair: [1.0, 0.95, 1.0], bed: [2.2, 2.0, 0.65], table: [2.6, 1.2, 0.78], coffeetable: [1.4, 0.8, 0.5], desk: [1.9, 0.85, 0.78], chair: [0.6, 0.6, 1.0], stool: [0.5, 0.5, 0.8], counter: [6, 0.7, 0.95], stove: [0.8, 0.7, 0.95], sink: [1.3, 0.7, 0.95], fridge: [1.0, 0.85, 1.9], cabinet: [2.4, 0.7, 2.2], dresser: [1.8, 0.6, 1.2], nightstand: [0.6, 0.5, 0.7], shelf: [2.4, 0.5, 2.1], tv: [2.0, 0.5, 1.2], monitor: [0.8, 0.3, 0.5], speaker: [0.5, 0.4, 1.1], toilet: [0.75, 0.45, 0.8], bath: [1.8, 0.85, 0.6], shower: [1.3, 1.2, 2.1], basin: [1.3, 0.6, 0.95], washer: [0.7, 0.65, 0.95], dryer: [0.7, 0.65, 0.95], plant: [0.9, 0.9, 1.6], lamp: [0.5, 0.5, 1.7], rug: [3.6, 2.7, 0.03], stairs: [4.5, 1.6, 3.0], box: [1, 1, 1] }
+export function fitKind(kind, size) {
+  const m = LARGEST[kind]
+  if (!m) return size
+  const [w, d, h] = size, longU = w >= d
+  const long = Math.min(Math.max(w, d), m[0]), short = Math.min(Math.min(w, d), m[1])
+  const r = n => Math.round(n * 100) / 100
+  return longU ? [r(long), r(short), r(Math.min(h, m[2]))] : [r(short), r(long), r(Math.min(h, m[2]))]
+}
+
+// Which way a thing faces: its back to the nearest wall along one of its sides (sofas, beds, TVs, desks, counters…);
+// things that stand free (tables, chairs, rugs) keep the way they were.
+const BACKED = new Set(['sofa', 'sectional', 'armchair', 'bed', 'desk', 'counter', 'stove', 'sink', 'fridge', 'cabinet', 'dresser', 'nightstand', 'shelf', 'tv', 'monitor', 'toilet', 'basin', 'washer', 'dryer', 'speaker'])
+// Wide things face across their long side (a TV, a sofa, a counter); a bed's head end is a short side.
+const WIDE = new Set(['sofa', 'sectional', 'desk', 'counter', 'sink', 'stove', 'cabinet', 'dresser', 'shelf', 'tv', 'monitor', 'washer', 'dryer', 'basin', 'table', 'coffeetable', 'rug', 'bath'])
+export function faceOf(M, o) {
+  const [W, D] = o.size, [u, v] = o.at, longU = W >= D
+  // Facing across the long side means turn 0 or 2 when it is long along u, 1 or 3 when long along v.
+  const plain = o.kind === 'bed' ? (longU ? 1 : 0) : WIDE.has(o.kind) ? (longU ? 0 : 1) : o.turn || 0
+  if (!BACKED.has(o.kind)) return plain
+  let best = null
+  for (const wl of M.walls) {
+    if ((wl.level ?? 0) !== (o.level ?? 0)) continue
+    const alongU = Math.abs(wl.b[0] - wl.a[0]) > Math.abs(wl.b[1] - wl.a[1])
+    if (WIDE.has(o.kind) && alongU !== longU) continue
+    if (o.kind === 'bed' && alongU === longU && Math.abs(W - D) > 0.25) continue
+    const lo = alongU ? Math.min(wl.a[0], wl.b[0]) : Math.min(wl.a[1], wl.b[1]), hi = alongU ? Math.max(wl.a[0], wl.b[0]) : Math.max(wl.a[1], wl.b[1])
+    // The wall must run alongside the thing, not just past a corner of it.
+    const span = alongU ? [u - W / 2, u + W / 2] : [v - D / 2, v + D / 2]
+    if (Math.min(hi, span[1]) - Math.max(lo, span[0]) < Math.min(0.3, (span[1] - span[0]) * 0.5)) continue
+    const line = alongU ? wl.a[1] : wl.a[0], c = alongU ? v : u, half = alongU ? D / 2 : W / 2
+    const gap = Math.abs(line - c) - half
+    if (gap > 0.6 || gap < -0.3) continue
+    // Back to that wall: the front faces away from it.
+    const turn = alongU ? (line < c ? 0 : 2) : (line < c ? 1 : 3)
+    if (!best || gap < best[0]) best = [gap, turn]
+  }
+  return best ? best[1] : plain
+}
+
+// Too small to be that kind of thing at all: a fragment of something, not the thing.
+const SMALLEST = { sofa: [1.2, 0.6], sectional: [1.8, 1.2], bed: [1.6, 0.8], bath: [1.3, 0.6], table: [0.5, 0.5], desk: [0.8, 0.4], counter: [0.5, 0.4], dresser: [0.6, 0.3], cabinet: [0.4, 0.3], shelf: [0.5, 0.2], fridge: [0.5, 0.5], shower: [0.7, 0.7], washer: [0.5, 0.5], dryer: [0.5, 0.5], armchair: [0.55, 0.55] }
+export function tooSmall(kind, size) {
+  const m = SMALLEST[kind]
+  if (!m) return false
+  return Math.max(size[0], size[1]) < m[0] * 0.6 || Math.min(size[0], size[1]) < m[1] * 0.5
+}
+
+// Which room a spot on a storey is in (a room, or null).
+export function roomAt(M, at, level = 0) {
+  const g = M.grids?.[level]
+  if (!g?.w) return null
+  const x = Math.floor((at[0] - g.x0) / g.cell), y = Math.floor((at[1] - g.z0) / g.cell)
+  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return null
+  let k = 0
+  const i = y * g.w + x
+  for (let j = 0; j + 1 < g.rle.length; j += 2) { if (i < k + g.rle[j + 1]) return M.rooms[g.rle[j] - 1] || null; k += g.rle[j + 1] }
+  return null
 }
 
 const r2 = n => Math.round(n * 100) / 100, r3 = n => Math.round(n * 1000) / 1000
@@ -420,6 +521,18 @@ function findObjects(topA, topY, wallU, wallV, W, H, u0, v0) {
     hs.sort((p, q) => p - q)
     const h = hs[Math.floor(hs.length * 0.85)]
     const sw = (x1 - x0 + 1) * CELL, sd = (y1 - y0 + 1) * CELL
+    // Steps: tops joined one to the next, climbing more than a metre from one end to the other.
+    const climb = hs[Math.floor(hs.length * 0.95)] - hs[Math.floor(hs.length * 0.05)]
+    if (climb > 1.0 && Math.max(sw, sd) >= 1.5 && Math.max(sw, sd) <= 4.5 && Math.min(sw, sd) >= 0.7 && Math.min(sw, sd) <= 1.6) {
+      // Which end is higher decides which way it climbs (its front, at the bottom, faces away from the climb).
+      const mid = [(x0 + x1) / 2, (y0 + y1) / 2], alongU = sw >= sd
+      let lo = 0, nlo = 0, hiS = 0, nhi = 0
+      for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) { const k = yy * W + xx; if (!topY[k]) continue; const side = alongU ? xx < mid[0] : yy < mid[1]; if (side) { lo += topY[k]; nlo++ } else { hiS += topY[k]; nhi++ } }
+      const firstHigher = nlo && nhi && lo / nlo > hiS / nhi
+      const turn = alongU ? (firstHigher ? 1 : 3) : (firstHigher ? 0 : 2)
+      out.push({ kind: 'stairs', at: [r2(u0 + (x0 + x1 + 1) / 2 * CELL), r2(v0 + (y0 + y1 + 1) / 2 * CELL)], size: [r2(sw), r2(sd), r2(Math.max(h, climb + 0.2))], turn, a: a + 100 })
+      continue
+    }
     if (sw > 3.6 || sd > 3.6 || (sw > 2.6 && sd > 2.6)) continue // a ledge or clutter, not one piece of furniture
     if (a / (sw * sd) < 0.35) continue // a scatter of bits, not a solid top
     const kind = kindOf(sw, sd, h, a)
@@ -427,11 +540,12 @@ function findObjects(topA, topY, wallU, wallV, W, H, u0, v0) {
     if (!kind) continue
     out.push({ kind, at: [r2(u0 + (x0 + x1 + 1) / 2 * CELL), r2(v0 + (y0 + y1 + 1) / 2 * CELL)], size: [r2(sw), r2(sd), r2(h)], turn: 0, a })
   }
-  return out.sort((p, q) => q.a - p.a).slice(0, 60).map((o, i) => ({ id: `o${i + 1}`, kind: o.kind, at: o.at, size: o.size, turn: o.turn }))
+  return out.sort((p, q) => q.a - p.a).slice(0, 60).map(o => ({ kind: o.kind, at: o.at, size: o.size, turn: o.turn }))
 }
 function kindOf(w, d, h, a) {
   const long = Math.max(w, d), short = Math.min(w, d)
-  if (h > 1.45) return long >= 0.6 && long <= 1.0 && short >= 0.55 ? 'fridge' : long > 0.8 && short <= 0.6 ? 'shelf' : ''
+  // Tall things are cupboards until a picture says otherwise (Identify with AI tells a fridge from a wardrobe).
+  if (h > 1.45) return long > 0.8 && short <= 0.6 ? 'shelf' : long >= 0.5 && short >= 0.4 ? 'cabinet' : ''
   if (h < 0.35 || a < 0.3) return ''
   if (long >= 1.8 && long <= 2.4 && short >= 1.1 && h >= 0.4 && h < 0.8) return 'bed'
   if (long >= 1.4 && long <= 3.4 && short >= 0.7 && short <= 1.15 && h >= 0.6 && h <= 1.0) return 'sofa'
@@ -445,18 +559,33 @@ function kindOf(w, d, h, a) {
 // furniture in plain white, wood and black.
 const COL = { base: 0xf3f1ed, wall: 0xf6f4f0, cap: 0x6f6a65, white: 0xf2efe9, soft: 0xe4ded4, wood: 0xb98a5c, dark: 0x2a2a2e, metal: 0xbfc3c8, plant: 0x4f8a4a, pot: 0xd8d2c8 }
 
-export function build(THREE, M, { night = false } = {}) {
+// show: which storey (its index), or 'all' to stack every storey.
+export function build(THREE, M, { night = false, show = 'all' } = {}) {
   const g = new THREE.Group()
   g.rotation.y = -M.angle
-  g.position.y = M.floor
   g.userData.model = true
-  const H = M.height || 2.5, T = 0.12
   const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...o })
+  const levels = M.levels?.length ? M.levels : [{ floor: M.floor }]
+  levels.forEach((l, L) => {
+    if (show !== 'all' && show !== L) return
+    const sub = storey(THREE, M, L, { night, mat })
+    sub.position.y = l.floor
+    sub.userData.level = L
+    g.add(sub)
+  })
+  return g
+}
+function storey(THREE, M, L, { night, mat }) {
+  const g = new THREE.Group()
+  const H = M.height || 2.4, T = 0.12
   const shade = m => { m.castShadow = true; m.receiveShadow = true; return m }
+  const on = x => (x.level ?? 0) === L
 
   // Floors, room by room, and the white base under the whole house.
-  const { x0, z0, cell, w, h } = M.grid
-  const lab = unrle(M.grid.rle, w * h)
+  const grid = M.grids?.[L]
+  if (!grid?.w) return g
+  const { x0, z0, cell, w, h } = grid
+  const lab = unrle(grid.rle, w * h)
   let bu0 = Infinity, bv0 = Infinity, bu1 = -Infinity, bv1 = -Infinity
   const rects = new Map() // room number -> [[u0, v0, u1, v1]]
   for (let y = 0; y < h; y++) {
@@ -484,7 +613,7 @@ export function build(THREE, M, { night = false } = {}) {
   }
   M.rooms.forEach((r, i) => {
     const list = rects.get(i + 1)
-    if (!list) return
+    if (!list || !on(r)) return
     const pos = [], uv = []
     for (const [a, b, c, d] of list) {
       pos.push(a, 0, b, a, 0, d, c, 0, d, a, 0, b, c, 0, d, c, 0, b)
@@ -502,14 +631,21 @@ export function build(THREE, M, { night = false } = {}) {
     g.add(f)
   })
 
-  // Walls: white sides, dark top.
-  const st = M.style || {}
-  const side = mat(st.walls ? new THREE.Color(st.walls).getHex() : COL.wall), cap = mat(st.caps ? new THREE.Color(st.caps).getHex() : COL.cap, { roughness: 0.95 })
+  // Walls: dark tops; each face the colour of the room it faces (a room's own wall colour, else the house's).
+  const st = M.style || {}, mats = new Map()
+  const paint = hex => { if (!mats.has(hex)) mats.set(hex, mat(new THREE.Color(hex).getHex())); return mats.get(hex) }
+  const base = st.walls || '#f6f4f0', cap = mat(st.caps ? new THREE.Color(st.caps).getHex() : COL.cap, { roughness: 0.95 })
+  const faceRoom = (u, v) => { const x = Math.floor((u - x0) / cell), y = Math.floor((v - z0) / cell); return x >= 0 && y >= 0 && x < w && y < h ? M.rooms[lab[y * w + x] - 1] : null }
   for (const wl of M.walls) {
-    const du = wl.b[0] - wl.a[0], dv = wl.b[1] - wl.a[1], L = Math.hypot(du, dv)
-    if (L < 0.05) continue
-    const box = shade(new THREE.Mesh(new THREE.BoxGeometry(L + T, H, T), [side, side, cap, side, side, side]))
-    box.position.set((wl.a[0] + wl.b[0]) / 2, H / 2, (wl.a[1] + wl.b[1]) / 2)
+    if (!on(wl)) continue
+    const du = wl.b[0] - wl.a[0], dv = wl.b[1] - wl.a[1], len = Math.hypot(du, dv)
+    if (len < 0.05) continue
+    const mu = (wl.a[0] + wl.b[0]) / 2, mv = (wl.a[1] + wl.b[1]) / 2, nu = -dv / len, nv = du / len
+    // The box's +z face points along (nu, nv) after its turn; −z the other way.
+    const plus = faceRoom(mu + nu * 0.2, mv + nv * 0.2), minus = faceRoom(mu - nu * 0.2, mv - nv * 0.2)
+    const sp = paint(plus?.walls || base), sm = paint(minus?.walls || base), ends = paint(base)
+    const box = shade(new THREE.Mesh(new THREE.BoxGeometry(len + T, H, T), [ends, ends, cap, ends, sm, sp]))
+    box.position.set(mu, H / 2, mv)
     box.rotation.y = -Math.atan2(dv, du)
     box.userData.wall = wl.id
     g.add(box)
@@ -517,11 +653,12 @@ export function build(THREE, M, { night = false } = {}) {
 
   // Furniture: a box sketch at once, swapped for the real model from the kit when it has loaded.
   for (const o of M.objects || []) {
+    if (!on(o)) continue
     const holder = new THREE.Group()
     holder.position.set(o.at[0], 0, o.at[1])
     holder.userData.object = o.id
     const sketch = furniture(THREE, o, mat)
-    sketch.rotation.y = -(o.turn || 0) * Math.PI / 2
+    sketch.rotation.y = (o.turn || 0) * Math.PI / 2
     sketch.traverse(c => { if (c.isMesh) shade(c) })
     holder.add(sketch)
     g.add(holder)
@@ -548,6 +685,7 @@ const KIT = {
 }
 // Things that come in a row: a long counter is several cabinets side by side, not one stretched cabinet.
 const ROW = { counter: 0.6, shelf: 0.9, cabinet: 0.9 }
+const PALETTE = { wood: '#c8a27c', woodDark: '#7d5a3f', carpet: '#e3dbcf', carpetDarker: '#cbbfae', carpetWhite: '#f7f4ee', metal: '#b9bdc1', metalLight: '#f1efea', metalMedium: '#73777c', metalDark: '#2f3135', _defaultMat: '#efece6', plant: '#5c8a55', glass: '#cfe0e6', lamp: '#fff1cc' }
 const kitCache = new Map()
 let gltf = null
 function kitModel(name) {
@@ -555,7 +693,20 @@ function kitModel(name) {
     gltf ||= import('/vendor/three/GLTFLoader.js').then(m => new m.GLTFLoader())
     const scene = (await (await gltf).loadAsync(`/vendor/furniture/${name}.glb`)).scene
     // Softer, matte materials so the kit sits in the same light as the walls.
-    scene.traverse(c => { if (c.isMesh) for (const m of [].concat(c.material)) { m.roughness = Math.max(0.6, m.roughness ?? 0.8); m.metalness = Math.min(0.15, m.metalness ?? 0) } })
+    // The kit's toy colours become one calm palette: light oak, walnut, linen, off-white, charcoal.
+    scene.traverse(c => {
+      if (!c.isMesh) return
+      c.material = [].concat(c.material).map(m0 => {
+        const m = m0.clone(), want = PALETTE[m.name]
+        if (want) m.color.set(want)
+        m.roughness = m.name === 'glass' ? 0.1 : Math.max(0.55, m.roughness ?? 0.8)
+        m.metalness = /^metal/.test(m.name) ? 0.25 : 0
+        if (m.name === 'glass') { m.transparent = true; m.opacity = 0.45 }
+        if (m.name === 'lamp') { m.emissive = new m.color.constructor(0xffe2a8); m.emissiveIntensity = 0.6 }
+        return m
+      })
+      if (c.material.length === 1) c.material = c.material[0]
+    })
     return scene
   })())
   return kitCache.get(name)
@@ -570,8 +721,9 @@ async function kitPiece(THREE, o) {
   let [W, D, H] = o.size
   const turn = o.turn || 0
   const out = new THREE.Group()
-  // The kit's models face +z with their width along x. A piece measured longer along v than u is turned a quarter.
-  const along = W >= D, long = along ? W : D, deep = along ? D : W
+  // The kit's models face +z with their width along x; turned to face the way the thing faces, its width runs across
+  // that way: along u when it faces ±v (turn 0, 2), along v when it faces ±u (turn 1, 3).
+  const long = turn % 2 ? D : W, deep = turn % 2 ? W : D
   const step = ROW[o.kind], n = step ? Math.max(1, Math.round(long / step)) : 1
   const box = new THREE.Box3().setFromObject(src), sz = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3())
   if (o.kind === 'tv') { H = Math.min(H, Math.max(0.5, long * 0.62)); }
@@ -594,11 +746,8 @@ async function kitPiece(THREE, o) {
     for (const c of out.children) c.position.y += 0.48
     out.add(unit)
   }
-  const wrap = new THREE.Group()
-  wrap.add(out)
-  out.rotation.y = (along ? 0 : Math.PI / 2)
-  wrap.rotation.y = -turn * Math.PI / 2
-  return wrap
+  out.rotation.y = turn * Math.PI / 2
+  return out
 }
 
 // A box with rounded edges (r in metres): cushions, mattresses, soft things.
@@ -738,8 +887,8 @@ export function guessName(M, r) {
   return guesses.get(M)[r.id] || ''
 }
 function guessAll(M) {
-  const lab = unrle(M.grid.rle, M.grid.w * M.grid.h), out = {}
-  const roomOf = o => { const x = Math.floor((o.at[0] - M.grid.x0) / M.grid.cell), y = Math.floor((o.at[1] - M.grid.z0) / M.grid.cell); return x >= 0 && y >= 0 && x < M.grid.w && y < M.grid.h ? M.rooms[lab[y * M.grid.w + x] - 1] : null }
+  const out = {}
+  const roomOf = o => roomAt(M, o.at, o.level ?? 0)
   const score = {}
   for (const o of M.objects || []) { const r = roomOf(o); if (r) { score[r.id] ||= {}; score[r.id][o.kind] = (score[r.id][o.kind] || 0) + o.size[0] * o.size[1] } }
   const sc = (r, ...k) => k.reduce((a, x) => a + (score[r.id]?.[x] || 0), 0)

@@ -96,6 +96,10 @@
   const THING = { sofa: 'Sofa', sectional: 'Corner sofa', armchair: 'Armchair', bed: 'Bed', table: 'Table', coffeetable: 'Coffee table', desk: 'Desk', chair: 'Chair', stool: 'Bar stool', counter: 'Counter', stove: 'Stove', sink: 'Kitchen sink', fridge: 'Fridge', cabinet: 'Cabinet', dresser: 'Dresser', nightstand: 'Nightstand', shelf: 'Shelves', tv: 'TV', monitor: 'Monitor', speaker: 'Speaker', toilet: 'Toilet', bath: 'Bath', shower: 'Shower', basin: 'Basin', washer: 'Washer', dryer: 'Dryer', plant: 'Plant', lamp: 'Lamp', rug: 'Rug', stairs: 'Stairs', box: 'Something' }
   const FLOOR = { wood: 'Wood', tile: 'Tiles', stone: 'Stone', carpet: 'Carpet', concrete: 'Concrete' }
   const modelLook = () => S.look === 'model' && !!S.plan.model
+  // The storey shown: one by its index, or 'all' stacked. The main floor first.
+  const shownLevel = () => { const M = S.plan.model; if (!M) return 'all'; const n = M.levels?.length || 1; return S.level === 'all' || (Number.isInteger(S.level) && S.level < n) ? S.level : (M.main || 0) }
+  const onShown = x => { const l = shownLevel(); return l === 'all' || (x.level ?? 0) === l }
+  const floorOf = (M, level) => M.levels?.[level ?? M.main ?? 0]?.floor ?? M.floor
   // The model is drawn light or dark: as its style says, or like the hub around it.
   const night = () => {
     const t = S.plan.model?.style?.theme || 'auto'
@@ -197,7 +201,7 @@
     if (view.drawn) { scene.remove(view.drawn); view.drawn.traverse(o => { if (o.isMesh) { o.geometry.dispose() } }); view.drawn = null }
     const on = modelLook()
     const dark = on && night()
-    if (on) { view.drawn = MOD.build(THREE, S.plan.model, { night: dark }); scene.add(view.drawn) }
+    if (on) { view.drawn = MOD.build(THREE, S.plan.model, { night: dark, show: shownLevel() }); scene.add(view.drawn) }
     view.model.visible = !on
     view.el.classList.toggle('paper', on && !dark); view.el.classList.toggle('dusk', dark)
     view.hemi.intensity = dark ? 0.9 : on ? 1.5 : 1.6
@@ -355,11 +359,10 @@
       view.model.traverse(o => { if (o.isMesh && o.geometry?.index) meshes.push(o) })
       const M = MOD.analyse(view.THREE, meshes, S.plan.model)
       // Rooms named by hand before there was a model give their names to the room they are in.
-      const lab = MOD.unrle(M.grid.rle, M.grid.w * M.grid.h), c = Math.cos(M.angle), s = Math.sin(M.angle)
+      const c = Math.cos(M.angle), s = Math.sin(M.angle)
       for (const r of S.plan.rooms) {
         const u = r.pos[0] * c + r.pos[2] * s, v = -r.pos[0] * s + r.pos[2] * c
-        const x = Math.floor((u - M.grid.x0) / M.grid.cell), y = Math.floor((v - M.grid.z0) / M.grid.cell)
-        const hit = x >= 0 && y >= 0 && x < M.grid.w && y < M.grid.h ? M.rooms[lab[y * M.grid.w + x] - 1] : null
+        const hit = MOD.roomAt(M, [u, v], nearestLevel(M, r.pos[1]))
         if (hit && !hit.name) hit.name = r.name
       }
       for (const r of M.rooms) if (/bath|shower|toilet|wc|laundry|kitchen|utility|mud/i.test(r.name || MOD.guessName(M, r))) r.floor = 'tile'
@@ -367,7 +370,7 @@
         if (!p.obj) continue
         const [u, v] = toModel(M, { x: p.pos[0], z: p.pos[2] })
         const o = M.objects.find(o => Math.abs(o.at[0] - u) <= o.size[0] / 2 + 0.2 && Math.abs(o.at[1] - v) <= o.size[1] / 2 + 0.2)
-        if (o && !S.plan.pins.some(q => q !== p && q.obj === o.id)) { p.obj = o.id; o.label = p.label } else delete p.obj
+        if (o && (o.level ?? 0) === nearestLevel(M, p.pos[1]) && !S.plan.pins.some(q => q !== p && q.obj === o.id)) { p.obj = o.id; o.label = p.label } else delete p.obj
       }
       S.plan.model = { ...M, at: Date.now() }
       S.look = 'model'
@@ -407,32 +410,38 @@
     const wasDrawn = view.drawn?.visible, wasModel = view.model.visible
     // The scans, cut at 1.8 m over the model's floor, alone in the picture.
     const cutPlane = [new THREE.Plane(new THREE.Vector3(0, -1, 0), M.floor + 1.8)]
+    const cutAt = level => { cutPlane[0].constant = floorOf(M, level) + 1.8 }
     const keepPlanes = []
     view.model.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) { keepPlanes.push([m, m.clippingPlanes]); m.clippingPlanes = cutPlane; m.needsUpdate = true } })
     if (view.drawn) view.drawn.visible = false
     view.model.visible = true
     const rooms = [], cams = {}, objects = []
     try {
-      const lab = MOD.unrle(M.grid.rle, M.grid.w * M.grid.h), g = M.grid
       const bounds = M.rooms.map(() => [Infinity, Infinity, -Infinity, -Infinity])
-      for (let i = 0; i < lab.length; i++) { const l = lab[i]; if (!l) continue; const x = i % g.w, y = (i - x) / g.w, b = bounds[l - 1]; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x + 1); b[3] = Math.max(b[3], y + 1) }
+      for (const g of M.grids || []) {
+        const lab = MOD.unrle(g.rle, g.w * g.h)
+        for (let i = 0; i < lab.length; i++) { const l = lab[i]; if (!l || !bounds[l - 1]) continue; const x = i % g.w, y = (i - x) / g.w, b = bounds[l - 1]; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x + 1); b[3] = Math.max(b[3], y + 1) }
+      }
       const c = Math.cos(M.angle), sn = Math.sin(M.angle)
       M.rooms.forEach((r, i) => {
-        const b = bounds[i]
-        if (!Number.isFinite(b[0])) return
+        const b = bounds[i], g = M.grids[r.level ?? 0]
+        if (!Number.isFinite(b[0]) || !g) return
+        cutAt(r.level)
+        const fl = floorOf(M, r.level)
         const u0 = g.x0 + b[0] * g.cell - 0.3, u1 = g.x0 + b[2] * g.cell + 0.3, v0 = g.z0 + b[1] * g.cell - 0.3, v1 = g.z0 + b[3] * g.cell + 0.3
-        const wu = u1 - u0, wv = v1 - v0, mid = toWorld(M, [(u0 + u1) / 2, (v0 + v1) / 2])
+        const wu = u1 - u0, wv = v1 - v0, mid = toWorld(M, [(u0 + u1) / 2, (v0 + v1) / 2], 0, r.level)
         const cam = new THREE.OrthographicCamera(-wu / 2, wu / 2, wv / 2, -wv / 2, 0.1, 50)
-        cam.position.set(mid[0], M.floor + 6, mid[2])
+        cam.position.set(mid[0], fl + 6, mid[2])
         cam.up.set(sn, 0, -c) // the model's −v is up in the picture, its u to the right
-        cam.lookAt(mid[0], M.floor, mid[2])
+        cam.lookAt(mid[0], fl, mid[2])
         cam.updateMatrixWorld(); cam.updateProjectionMatrix()
         const k = 640 / Math.max(wu, wv), pw = Math.max(64, Math.round(wu * k)), ph = Math.max(64, Math.round(wv * k))
         rooms.push({ id: r.id, image: snapshot(cam, pw, ph), w: Math.round(wu * 10) / 10, d: Math.round(wv * 10) / 10 })
         cams[r.id] = cam
       })
       for (const o of M.objects) {
-        const at = toWorld(M, o.at, o.size[2] / 2), size = Math.max(o.size[0], o.size[1], o.size[2])
+        cutAt(o.level)
+        const at = toWorld(M, o.at, o.size[2] / 2, o.level), size = Math.max(o.size[0], o.size[1], o.size[2])
         const cam = new THREE.PerspectiveCamera(45, 1, 0.05, 60)
         cam.position.set(...at).add(new THREE.Vector3(0.55, 1.0, 0.75).setLength(size * 1.3 + 1.2))
         cam.lookAt(...at); cam.updateMatrixWorld(); cam.updateProjectionMatrix()
@@ -458,22 +467,23 @@
     for (const a of r.body.objects || []) {
       const o = M.objects.find(x => x.id === a.id)
       if (!o) continue
-      if (a.kind === 'none' && !S.plan.pins.some(p => p.obj === o.id)) ch.objects.push({ id: o.id, remove: true })
-      else if (a.kind !== 'none') { ch.objects.push({ id: o.id, kind: a.kind, ...(o.label ? {} : { label: a.label }) }); kept.push({ ...o, kind: a.kind }) }
+      if ((a.kind === 'none' || a.kind === 'box' || MOD.tooSmall(a.kind, o.size)) && !S.plan.pins.some(p => p.obj === o.id)) ch.objects.push({ id: o.id, remove: true })
+      else if (a.kind !== 'none') { const size = MOD.fitKind(a.kind, o.size), turn = MOD.faceOf(M, { ...o, kind: a.kind, size }); ch.objects.push({ id: o.id, kind: a.kind, size, turn, ...(o.label ? {} : { label: a.label }) }); kept.push({ ...o, kind: a.kind, size }) }
     }
     for (const o of M.objects) if (!(r.body.objects || []).some(a => a.id === o.id)) kept.push(o)
     // Things seen in the room pictures that the shapes missed: added where nothing is yet.
     for (const a of r.body.rooms || []) {
-      const cam = cams[a.id]
+      const cam = cams[a.id], level = M.rooms.find(x => x.id === a.id)?.level ?? 0
       if (!cam) continue
       for (const t of a.things || []) {
         if (!(t.w > 0) || !(t.h > 0) || t.kind === 'box') continue
         const p = (x, y) => toModel(M, new THREE.Vector3(x * 2 - 1, -(y * 2 - 1), 0).unproject(cam))
         const a0 = p(t.x - t.w / 2, t.y - t.h / 2), a1 = p(t.x + t.w / 2, t.y + t.h / 2), at = [(a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2]
         const size = [Math.abs(a1[0] - a0[0]), Math.abs(a1[1] - a0[1])]
-        if (kept.some(o => Math.abs(o.at[0] - at[0]) < Math.max(0.5, o.size[0] / 2) && Math.abs(o.at[1] - at[1]) < Math.max(0.5, o.size[1] / 2))) continue
+        if (kept.some(o => (o.level ?? 0) === level && Math.abs(o.at[0] - at[0]) < Math.max(0.5, o.size[0] / 2) && Math.abs(o.at[1] - at[1]) < Math.max(0.5, o.size[1] / 2))) continue
         if (size[0] < 0.15 || size[1] < 0.05 || size[0] > 6 || size[1] > 6) continue
-        const o = { kind: t.kind, label: t.label, at: at.map(n => Math.round(n * 100) / 100), size: [...size.map(n => Math.round(Math.max(0.1, n) * 100) / 100), KIND_HEIGHT[t.kind] || 0.8] }
+        const o = { kind: t.kind, label: t.label, level, at: at.map(n => Math.round(n * 100) / 100), size: MOD.fitKind(t.kind, [...size.map(n => Math.round(Math.max(0.1, n) * 100) / 100), KIND_HEIGHT[t.kind] || 0.8]) }
+        o.turn = MOD.faceOf(M, o)
         ch.objects.push(o); kept.push(o)
       }
     }
@@ -486,7 +496,7 @@
   }
 
   // The model in the world: the model's frame turned by its angle.
-  const toWorld = (M, at, y = 0) => { const c = Math.cos(M.angle), s = Math.sin(M.angle); return [at[0] * c - at[1] * s, M.floor + y, at[0] * s + at[1] * c] }
+  const toWorld = (M, at, y = 0, level) => { const c = Math.cos(M.angle), s = Math.sin(M.angle); return [at[0] * c - at[1] * s, floorOf(M, level) + y, at[0] * s + at[1] * c] }
   const toModel = (M, p) => { const c = Math.cos(M.angle), s = Math.sin(M.angle); return [p.x * c + p.z * s, -p.x * s + p.z * c] }
   async function changeModel(body) {
     const r = await api('/api/house/model', { method: 'POST', body: JSON.stringify(body) })
@@ -507,7 +517,7 @@
     const M = S.plan.model
     for (const n of box.children) {
       let pos = null
-      if (n.dataset.label && M) { const r = M.rooms.find(x => x.id === n.dataset.label); if (r) pos = toWorld(M, r.at, 0.02) }
+      if (n.dataset.label && M) { const r = M.rooms.find(x => x.id === n.dataset.label); if (r) pos = toWorld(M, r.at, 0.02, r.level) }
       else { const p = n.dataset.room ? S.plan.rooms.find(r => r.id === n.dataset.room) : S.plan.pins.find(x => x.id === n.dataset.pin); pos = p?.pos }
       const at = pos && screenOf(pos)
       n.style.display = at ? '' : 'none'
@@ -532,9 +542,9 @@
     if (S.placing?.kind === 'thing' && modelLook()) {
       const hit = rayHits(e, view.drawn)[0]
       if (!hit) return
-      const M = S.plan.model, at = toModel(M, hit.point).map(n => Math.round(n * 100) / 100)
+      const M = S.plan.model, at = toModel(M, hit.point).map(n => Math.round(n * 100) / 100), level = nearestLevel(M, hit.point.y)
       S.placing = null
-      return api('/api/house/model', { method: 'POST', body: JSON.stringify({ objects: [{ kind: 'tv', at, size: [1.2, 0.4, 1.1] }] }) }).then(async r => { if (r.body?.changed?.[0]) S.pick = { object: r.body.changed[0] }; await refreshModel(true); paint() })
+      return api('/api/house/model', { method: 'POST', body: JSON.stringify({ objects: [{ kind: 'tv', at, level, size: [1.2, 0.4, 1.1], turn: MOD.faceOf(M, { kind: 'tv', at, level, size: [1.2, 0.4, 1.1] }) }] }) }).then(async r => { if (r.body?.changed?.[0]) S.pick = { object: r.body.changed[0] }; await refreshModel(true); paint() })
     }
     if (S.placing) {
       // A room's name sits on its floor: the first surface facing up, not a wall in front of it.
@@ -703,20 +713,24 @@
       <div class="btns"><button type="button" class="hs-x" data-hscancel>Cancel</button><button class="hs-x go">Save</button></div></form>` : `<p class="hs-empty">Click the spot in the house where it is.</p><div class="btns" style="margin-top:10px;text-align:right"><button type="button" class="hs-x" data-hscancel>Cancel</button></div>`}</div>` : ''
     const making = S.note ? `<div class="hs-note">${E(S.note)}</div>` : S.making ? '<div class="hs-note">Working on the scans… this can take a few seconds.</div>' : ''
     const rooms = M && modelLook()
-      ? `<div class="hs-card"><h3>Rooms <em>${M.rooms.length || ''}</em></h3>${M.rooms.length ? `<div class="hs-chips">${M.rooms.map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}"${r.name ? '' : ' style="opacity:.7;font-style:italic"'}>${E(roomName(r) || 'Unnamed')}</button>`).join('')}</div>${S.edit ? '<p class="hs-empty" style="margin-top:10px">Click a room’s floor or a piece of furniture to name it or change it, or ask the Assistant (“the room with the bed is Jake’s room”).</p>' : M.rooms.some(r => !r.name) ? '<p class="hs-empty" style="margin-top:10px">Grey names are guesses: Edit and click a room to name it, or ask the Assistant.</p>' : ''}` : '<p class="hs-empty">No rooms found. Line the scans up, then Make model again.</p>'}</div>`
+      ? `<div class="hs-card"><h3>Rooms <em>${M.rooms.filter(onShown).length || ''}</em></h3>${M.rooms.length ? `<div class="hs-chips">${M.rooms.filter(onShown).map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}"${r.name ? '' : ' style="opacity:.7;font-style:italic"'}>${E(roomName(r) || 'Unnamed')}</button>`).join('')}</div>${S.edit ? '<p class="hs-empty" style="margin-top:10px">Click a room’s floor or a piece of furniture to name it or change it, or ask the Assistant (“the room with the bed is Jake’s room”).</p>' : M.rooms.some(r => !r.name) ? '<p class="hs-empty" style="margin-top:10px">Grey names are guesses: Edit and click a room to name it, or ask the Assistant.</p>' : ''}` : '<p class="hs-empty">No rooms found. Line the scans up, then Make model again.</p>'}</div>`
       : `<div class="hs-card"><h3>Rooms <em>${P.rooms.length || ''}</em></h3>${P.rooms.length ? `<div class="hs-chips">${P.rooms.map(r => `<button type="button" class="hs-chip" data-hsfly="${E(r.id)}">${E(r.name)}</button>`).join('')}</div>` : `<p class="hs-empty">${S.scans.length ? 'Choose Make model to find the rooms in your scans, or Edit, then Name a room, and click inside it.' : 'None yet. Choose Edit, then Name a room, and click inside it.'}</p>`}</div>`
     const things = `<div class="hs-card"><h3>In the house <em>${P.pins.length || ''}</em></h3>${P.pins.length ? P.pins.map(x => { const l = S.live[x.id] || {}, room = roomsList().find(r => r.id === x.room); return `<div class="hs-row"><i class="d${l.on ? ' on' : ''}"></i><div class="t" data-hspick="${x.id}"><strong>${E(x.label || KIND[x.kind])}</strong><span>${E([room?.name, l.text || KIND[x.kind]].filter(Boolean).join(' · '))}</span></div>${controlsFor(x)}${S.edit ? `<button type="button" class="hs-x" data-hsdel="${x.id}">Remove</button>` : ''}</div>` }).join('') : '<p class="hs-empty">Pin the TV, this computer, a thermostat or anything on your network where it is in the house, and control it from here or ask the Assistant.</p>'}</div>`
     const devs = `<div class="hs-card"><h3>On your network <em>${S.devices.length || ''}</em></h3>${S.devices.length ? S.devices.map(d => `<div class="hs-row"><i class="d on"></i><div class="t">${d.mac ? `<input class="hs-name" data-hsname="${d.mac}" value="${E(S.plan.names[d.mac] || d.name || '')}" placeholder="${d.kind === 'private' ? 'A phone or laptop' : 'Unnamed device'}" aria-label="Name for ${E(d.ip)}">` : `<strong>${E(d.name)}</strong>`}<span>${E(d.ip)}${d.mac ? ` · ${d.mac}` : ''}</span></div>${d.mac && !S.plan.pins.some(x => x.target === d.mac) ? `<button type="button" class="hs-x" data-hspindev="${d.mac}">Pin</button>` : ''}</div>`).join('') : '<p class="hs-empty">Looking…</p>'}</div>`
-    return (S.msg ? `<div class="hs-msg">${E(S.msg)}</div>` : '') + making + placing + pickHTML() + lookHTML() + scansHTML() + rooms + things + devs
+    return (S.msg ? `<div class="hs-msg">${E(S.msg)}</div>` : '') + making + placing + pickHTML() + scansHTML() + rooms + things + devs
   }
   // The rooms a pin can be in: the model's when there is one (named or guessed), else the hand-named ones.
   const roomsList = () => (S.plan.model ? S.plan.model.rooms.map(r => ({ id: r.id, name: roomName(r) || `Room ${r.id.slice(1)}` })) : S.plan.rooms)
+  // The storey a height in the world is on: the highest floor at or below it (with a little give).
+  const nearestLevel = (M, y) => { let best = 0; (M.levels || []).forEach((l, i) => { if (y >= l.floor - 0.3) best = i }); return best }
   function pinsHTML() {
     const M = S.plan.model
     const labels = modelLook()
-      ? M.rooms.filter(r => roomName(r)).map(r => `<div class="hs-pin label${r.name ? '' : ' guess'}${S.pick?.room === r.id ? ' picked' : ''}" data-label="${E(r.id)}"><b>${E(roomName(r))}</b></div>`).join('')
+      ? M.rooms.filter(r => roomName(r) && onShown(r)).map(r => `<div class="hs-pin label${r.name ? '' : ' guess'}${S.pick?.room === r.id ? ' picked' : ''}" data-label="${E(r.id)}"><b>${E(roomName(r))}</b></div>`).join('')
       : S.plan.rooms.map(r => `<div class="hs-pin room" data-room="${E(r.id)}"><b>${E(r.name)}</b></div>`).join('')
-    return labels + S.plan.pins.map(x => { const l = S.live[x.id] || {}; return `<div class="hs-pin${l.on ? ' on' : ''}${S.sel === x.id ? ' sel' : ''}" data-pin="${E(x.id)}"><b><i></i>${E(x.label || KIND[x.kind])}</b></div>` }).join('')
+    const lv = modelLook() ? shownLevel() : 'all', M2 = S.plan.model
+    const pinShown = x => lv === 'all' || !M2?.levels || M2.levels.length < 2 || nearestLevel(M2, x.pos[1]) === lv
+    return labels + S.plan.pins.filter(pinShown).map(x => { const l = S.live[x.id] || {}; return `<div class="hs-pin${l.on ? ' on' : ''}${S.sel === x.id ? ' sel' : ''}" data-pin="${E(x.id)}"><b><i></i>${E(x.label || KIND[x.kind])}</b></div>` }).join('')
   }
   function paint() {
     const root = document.querySelector('.hs')
@@ -737,6 +751,7 @@
     const real = S.scans.length > 0, M = S.plan.model
     return `<button type="button" class="hs-b" data-hsupload>${real ? 'Add a scan' : 'Add your scan'}</button>`
       + (M && real ? `<div class="hs-seg"><button type="button" data-hslook="model"${modelLook() ? ' class="on"' : ''}>Model</button><button type="button" data-hslook="scan"${modelLook() ? '' : ' class="on"'}>Scan</button></div>` : '')
+      + (modelLook() && (M.levels?.length || 1) > 1 ? `<div class="hs-seg">${M.levels.map((l, i) => `<button type="button" data-hslevel="${i}"${shownLevel() === i ? ' class="on"' : ''}>${E(l.name || `Floor ${i + 1}`)}</button>`).join('')}<button type="button" data-hslevel="all"${shownLevel() === 'all' ? ' class="on"' : ''}>All</button></div>` : '')
       + `<button type="button" class="hs-b" data-hsabove title="Look straight down at the plan; click again to look from the side">From above</button>`
       + `<button type="button" class="hs-b${S.edit ? ' on' : ''}" data-hsedit>${S.edit ? 'Done' : 'Edit'}</button>`
       + (real && (S.edit || !M) ? `<button type="button" class="hs-b" data-hsmake${S.making ? ' disabled' : ''} title="Read walls, rooms and furniture from the scans">${M ? 'Make model again' : 'Make model'}</button>` : '')
@@ -774,12 +789,13 @@
   document.addEventListener('click', e => {
     const root = e.target.closest?.('.hs')
     if (!root) return
-    const t = e.target.closest('[data-hsidentify],[data-hsabove],[data-hslineup],[data-hslook],[data-hsmake],[data-hsmove],[data-hssquare],[data-hsscandel],[data-hsoturn],[data-hsodel],[data-hswdel],[data-hsunpick],[data-hsroof],[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
+    const t = e.target.closest('[data-hslevel],[data-hsidentify],[data-hsabove],[data-hslineup],[data-hslook],[data-hsmake],[data-hsmove],[data-hssquare],[data-hsscandel],[data-hsoturn],[data-hsodel],[data-hswdel],[data-hsunpick],[data-hsroof],[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
     if (!t) return
     if (t.matches('[data-hslook]')) { S.look = t.dataset.hslook; S.pick = null; S.erasing = false; drawModel(); fit(); return paint() }
     if (t.matches('[data-hsmake]')) return makeModel()
     if (t.matches('[data-hsmove]')) { const [sid, k, d] = t.dataset.hsmove.split(':'), s = S.scans.find(x => x.id === sid); if (s) moveScan(sid, { [k]: Math.round(((s[k] || 0) + Number(d)) * 1000) / 1000 }); return }
     if (t.matches('[data-hslineup]')) return lineUpAll()
+    if (t.matches('[data-hslevel]')) { S.level = t.dataset.hslevel === 'all' ? 'all' : Number(t.dataset.hslevel); S.pick = null; drawModel(); fit(); return paint() }
     if (t.matches('[data-hsidentify]')) return identifyAll()
     if (t.matches('[data-hsabove]')) { if (view) { if (view.camera.position.y - view.controls.target.y > view.camera.position.distanceTo(view.controls.target) * 0.98) fit(); else fromAbove() } return }
     if (t.matches('[data-hssquare]')) return squareUp(t.dataset.hssquare)
@@ -807,7 +823,7 @@
     if (t.matches('[data-hscancel]')) { S.placing = null; return paint() }
     if (t.matches('[data-hsfly]')) {
       const M = S.plan.model, mr = modelLook() && M.rooms.find(x => x.id === t.dataset.hsfly), r = !mr && S.plan.rooms.find(x => x.id === t.dataset.hsfly)
-      if (mr) { flyTo(toWorld(M, mr.at)); if (S.edit) { S.pick = { room: mr.id }; paint() } } else if (r) flyTo(r.pos)
+      if (mr) { flyTo(toWorld(M, mr.at, 0, mr.level)); if (S.edit) { S.pick = { room: mr.id }; paint() } } else if (r) flyTo(r.pos)
       return
     }
     if (t.matches('[data-hspick]') || t.matches('.hs-pin')) {

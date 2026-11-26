@@ -76,21 +76,30 @@ export function cleanStyle(st) {
 }
 export function cleanModel(m) {
   if (!m || typeof m !== 'object') return null
-  const g = m.grid || {}
-  const w = Math.floor(+g.w), h = Math.floor(+g.h)
-  let rle = Array.isArray(g.rle) && w > 0 && h > 0 && w * h <= 1e6 ? g.rle.slice(0, 200000).map(n => Math.max(0, Math.floor(+n) || 0)) : []
-  if (rle.reduce((a, n, i) => a + (i % 2 ? n : 0), 0) !== w * h) rle = []
-  const walls = (Array.isArray(m.walls) ? m.walls : []).slice(0, 600).map(x => ({ id: str(x?.id, 20), a: pt(x?.a), b: pt(x?.b) })).filter(x => MID.test(x.id) && x.a && x.b)
-  const rooms = (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 60).map(r => ({ id: str(r?.id, 20), name: str(r?.name, 40), floor: MFLOORS.has(r?.floor) ? r.floor : 'wood', at: pt(r?.at), area: Math.max(0, num(r?.area)) })).filter(r => MID.test(r.id) && r.at)
+  // A model from before storeys had one grid and one floor: it is the one storey.
+  const grids0 = Array.isArray(m.grids) ? m.grids : m.grid ? [m.grid] : []
+  const levels0 = Array.isArray(m.levels) && m.levels.length ? m.levels : [{ floor: m.floor, name: 'Home' }]
+  const n = Math.min(6, Math.max(1, levels0.length))
+  const levels = levels0.slice(0, n).map(l => ({ floor: num(l?.floor), name: str(l?.name, 30) }))
+  const grids = levels.map((_, i) => {
+    const g = grids0[i] || {}
+    const w = Math.floor(+g.w), h = Math.floor(+g.h)
+    let rle = Array.isArray(g.rle) && w > 0 && h > 0 && w * h <= 1e6 ? g.rle.slice(0, 200000).map(x => Math.max(0, Math.floor(+x) || 0)) : []
+    if (rle.reduce((a, x, j) => a + (j % 2 ? x : 0), 0) !== w * h) rle = []
+    return rle.length ? { x0: num(g.x0), z0: num(g.z0), cell: Math.min(1, Math.max(0.02, num(g.cell) || 0.1)), w, h, rle } : { x0: 0, z0: 0, cell: 0.1, w: 0, h: 0, rle: [] }
+  })
+  const lvl = x => (Number.isInteger(x) && x >= 0 && x < n ? x : 0)
+  const walls = (Array.isArray(m.walls) ? m.walls : []).slice(0, 900).map(x => ({ id: str(x?.id, 20), level: lvl(x?.level), a: pt(x?.a), b: pt(x?.b) })).filter(x => MID.test(x.id) && x.a && x.b)
+  const rooms = (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 60).map(r => ({ id: str(r?.id, 20), level: lvl(r?.level), name: str(r?.name, 40), floor: MFLOORS.has(r?.floor) ? r.floor : 'wood', ...(HEX.test(r?.walls) ? { walls: r.walls.toLowerCase() } : {}), at: pt(r?.at), area: Math.max(0, num(r?.area)) })).filter(r => MID.test(r.id) && r.at)
   const objects = (Array.isArray(m.objects) ? m.objects : []).slice(0, 300).map(o => ({
-    id: str(o?.id, 20), kind: MKINDS.has(o?.kind) ? o.kind : 'box', at: pt(o?.at),
-    size: Array.isArray(o?.size) && o.size.length === 3 ? o.size.map(n => Math.min(8, Math.max(0.03, num(n)))) : null,
+    id: str(o?.id, 20), level: lvl(o?.level), kind: MKINDS.has(o?.kind) ? o.kind : 'box', at: pt(o?.at),
+    size: Array.isArray(o?.size) && o.size.length === 3 ? o.size.map(x => Math.min(8, Math.max(0.03, num(x)))) : null,
     turn: [0, 1, 2, 3].includes(o?.turn) ? o.turn : 0, ...(str(o?.label, 40) ? { label: str(o.label, 40) } : {}),
   })).filter(o => MID.test(o.id) && o.at && o.size)
+  const main = lvl(m.main)
   return {
-    v: 1, angle: num(m.angle), floor: num(m.floor), height: Math.min(4, Math.max(2, num(m.height) || 2.5)),
-    grid: rle.length ? { x0: num(g.x0), z0: num(g.z0), cell: Math.min(1, Math.max(0.02, num(g.cell) || 0.1)), w, h, rle } : { x0: 0, z0: 0, cell: 0.1, w: 0, h: 0, rle: [] },
-    walls, rooms, objects, style: cleanStyle(m.style), at: Number.isFinite(+m.at) ? +m.at : Date.now(),
+    v: 2, angle: num(m.angle), floor: levels[main].floor, main, height: Math.min(4, Math.max(2, num(m.height) || 2.4)),
+    levels, grids, walls, rooms, objects, style: cleanStyle(m.style), at: Number.isFinite(+m.at) ? +m.at : Date.now(),
   }
 }
 
@@ -117,9 +126,9 @@ export function cleanPlan(p) {
 }
 
 // Where things in the model are in the world (pins live in the world): the model's frame turned by its angle.
-const topOf = (m, o) => { const c = Math.cos(m.angle), s = Math.sin(m.angle); return [o.at[0] * c - o.at[1] * s, m.floor + (o.size?.[2] || 0.5) + 0.15, o.at[0] * s + o.at[1] * c].map(n => Math.round(n * 1000) / 1000) }
-function roomAt(m, at) {
-  const g = m.grid
+const topOf = (m, o) => { const c = Math.cos(m.angle), s = Math.sin(m.angle); return [o.at[0] * c - o.at[1] * s, (m.levels?.[o.level ?? 0]?.floor ?? m.floor) + (o.size?.[2] || 0.5) + 0.15, o.at[0] * s + o.at[1] * c].map(n => Math.round(n * 1000) / 1000) }
+function roomAt(m, at, level = 0) {
+  const g = m.grids?.[level]
   if (!g?.w) return ''
   const x = Math.floor((at[0] - g.x0) / g.cell), y = Math.floor((at[1] - g.z0) / g.cell)
   if (x < 0 || y < 0 || x >= g.w || y >= g.h) return ''
@@ -373,6 +382,7 @@ export function create({ here }) {
         if (!x) continue
         if (typeof r.name === 'string') x.name = str(r.name, 40)
         if (MFLOORS.has(r.floor)) x.floor = r.floor
+        if (r.walls === null || r.walls === '') delete x.walls; else if (HEX.test(r.walls)) x.walls = r.walls.toLowerCase()
         changed.push(x.id)
       }
       if (b.style && typeof b.style === 'object') { m.style = cleanStyle({ ...m.style, ...b.style }); changed.push('style') }
@@ -380,14 +390,14 @@ export function create({ here }) {
       for (const o of Array.isArray(b.objects) ? b.objects : []) {
         const x = m.objects.find(y => y.id === o?.id)
         if (x && o.remove) { m.objects = m.objects.filter(y => y !== x); changed.push(x.id); continue }
-        if (x) { for (const k of ['kind', 'label', 'turn', 'at', 'size']) if (o[k] !== undefined) x[k] = o[k]; changed.push(x.id); continue }
-        if (!o?.id && MKINDS.has(o?.kind) && pt(o?.at)) { const id = nextId(m.objects, 'o'); m.objects.push({ id, kind: o.kind, at: o.at, size: o.size || [0.8, 0.8, 0.8], turn: o.turn || 0, ...(o.label ? { label: o.label } : {}) }); changed.push(id) }
+        if (x) { for (const k of ['kind', 'label', 'turn', 'at', 'size', 'level']) if (o[k] !== undefined) x[k] = o[k]; changed.push(x.id); continue }
+        if (!o?.id && MKINDS.has(o?.kind) && pt(o?.at)) { const id = nextId(m.objects, 'o'); m.objects.push({ id, level: Number.isInteger(o.level) ? o.level : m.main || 0, kind: o.kind, at: o.at, size: o.size || [0.8, 0.8, 0.8], turn: o.turn || 0, ...(o.label ? { label: o.label } : {}) }); changed.push(id) }
       }
       for (const w of Array.isArray(b.walls) ? b.walls : []) {
         const x = m.walls.find(y => y.id === w?.id)
         if (x && w.remove) { m.walls = m.walls.filter(y => y !== x); changed.push(x.id); continue }
         if (x && pt(w.a) && pt(w.b)) { x.a = w.a; x.b = w.b; changed.push(x.id); continue }
-        if (!w?.id && pt(w?.a) && pt(w?.b)) { const id = nextId(m.walls, 'w'); m.walls.push({ id, a: w.a, b: w.b }); changed.push(id) }
+        if (!w?.id && pt(w?.a) && pt(w?.b)) { const id = nextId(m.walls, 'w'); m.walls.push({ id, level: Number.isInteger(w.level) ? w.level : m.main || 0, a: w.a, b: w.b }); changed.push(id) }
       }
       // Linking a thing to a device makes (or moves, or removes) the pin that belongs to it, on top of it.
       let pins = cur.pins
@@ -398,7 +408,7 @@ export function create({ here }) {
         const link = o.link === null ? null : o.link && KINDS.has(o.link.kind) ? o.link : mine ? { kind: mine.kind, target: mine.target } : undefined
         if (link === undefined) continue
         if (link === null) { pins = pins.filter(p => p !== mine); changed.push(x.id); continue }
-        const pin = { id: mine?.id || `pin-${x.id}`, label: str(o.label ?? x.label ?? mine?.label, 60) || mine?.label || '', kind: link.kind, target: String(link.target || ''), room: roomAt(m, x.at), pos: topOf(m, x), obj: x.id }
+        const pin = { id: mine?.id || `pin-${x.id}`, label: str(o.label ?? x.label ?? mine?.label, 60) || mine?.label || '', kind: link.kind, target: String(link.target || ''), room: roomAt(m, x.at, x.level), pos: topOf(m, x), obj: x.id }
         pins = mine ? pins.map(p => (p === mine ? pin : p)) : [...pins, pin]
       }
       const clean = cleanPlan({ ...cur, pins, model: { ...m, at: Date.now() } })

@@ -169,7 +169,7 @@ TOOLS.push(
   },
   {
     name: 'house_model',
-    description: 'Change the House tab’s model of the home, by ids from house_map. rooms: [{ id, name?, floor? (wood|tile|stone|carpet|concrete) }]. objects: [{ id, kind?, label?, at? [x, y] metres in the model, size? [width, depth, height], turn? 0-3 quarter turns, link? }] to change one; [{ id, remove: true }] to remove one; [{ kind, at, size?, label? }] (no id) to add one the scan missed. link ties a piece of furniture to what controls it, giving it a pin with live state that house_act can use: { kind: "tv" } the TV running LocalHub, { kind: "pc" } this computer, { kind: "device", target: "<hardware address from house_map’s network list>" }, { kind: "ha", target: "<Home Assistant entity, like media_player.bedroom_tv>" }; null unlinks. walls: [{ id, remove: true }] or [{ a: [x, y], b: [x, y] }] to add one. style: { walls?: "#rrggbb", caps?: "#rrggbb" (the wall tops), theme?: light|dark|auto }. Kinds: sofa sectional armchair bed table coffeetable desk chair stool counter stove sink fridge cabinet dresser nightstand shelf tv monitor speaker toilet bath shower basin washer dryer plant lamp rug stairs box.',
+    description: 'Change the House tab’s model of the home, by ids from house_map. rooms: [{ id, name?, floor? (wood|tile|stone|carpet|concrete), walls? "#rrggbb" (that room’s wall colour; "" for the house’s) }]. objects: [{ id, kind?, label?, at? [x, y] metres in the model, size? [width, depth, height], turn? 0-3 quarter turns, link? }] to change one; [{ id, remove: true }] to remove one; [{ kind, at, size?, label? }] (no id) to add one the scan missed. link ties a piece of furniture to what controls it, giving it a pin with live state that house_act can use: { kind: "tv" } the TV running LocalHub, { kind: "pc" } this computer, { kind: "device", target: "<hardware address from house_map’s network list>" }, { kind: "ha", target: "<Home Assistant entity, like media_player.bedroom_tv>" }; null unlinks. walls: [{ id, remove: true }] or [{ a: [x, y], b: [x, y] }] to add one. style: { walls?: "#rrggbb" (every room without its own colour), caps?: "#rrggbb" (the wall tops), theme?: light|dark|auto }. A new object or wall goes on the storey given as level (index in house_map’s levels), else the main floor. Colours are only changed when the user asks; pick a real colour for a name ("sage" → "#b7c9ae"). Kinds: sofa sectional armchair bed table coffeetable desk chair stool counter stove sink fridge cabinet dresser nightstand shelf tv monitor speaker toilet bath shower basin washer dryer plant lamp rug stairs box.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -347,8 +347,9 @@ async function houseMap() {
     model: M ? {
       note: 'Positions are metres in the model’s own frame. Rooms with no name need one: suggest one from the furniture in them, then confirm with the user.',
       style: M.style,
-      rooms: M.rooms.map(r => ({ id: r.id, name: r.name || null, area_m2: r.area, floor: r.floor })),
-      objects: M.objects.map(o => { const pin = p.pins.find(x => x.obj === o.id); return { id: o.id, kind: o.kind, ...(o.label ? { label: o.label } : {}), room: roomOf(roomAtModel(M, o.at)) || null, at: o.at, size: o.size, ...(pin ? { pin: pin.id } : {}) } }),
+      levels: (M.levels || []).map((l, i) => ({ level: i, name: l.name, main: i === (M.main || 0) })),
+      rooms: M.rooms.map(r => ({ id: r.id, level: r.level ?? 0, name: r.name || null, area_m2: r.area, floor: r.floor, ...(r.walls ? { walls: r.walls } : {}) })),
+      objects: M.objects.map(o => { const pin = p.pins.find(x => x.obj === o.id); return { id: o.id, level: o.level ?? 0, kind: o.kind, ...(o.label ? { label: o.label } : {}), room: roomOf(roomAtModel(M, o.at, o.level ?? 0)) || null, at: o.at, size: o.size, facing: ['+y', '+x', '-y', '-x'][o.turn || 0], ...(pin ? { pin: pin.id } : {}) } }),
     } : (scans.length ? 'not made yet: the user chooses Make model in the House tab' : null),
     hand_named_rooms: p.rooms.map(r => r.name),
     pins: p.pins.map(x => ({ id: x.id, label: x.label, kind: x.kind, room: roomOf(x.room), ...(x.kind === 'ha' ? { entity: x.target } : x.kind === 'device' ? { device: x.target } : {}), ...(x.obj ? { object: x.obj } : {}), now: st[x.id]?.text || '', on: st[x.id]?.on ?? null, ...(st[x.id]?.level != null ? { set_to: st[x.id].level } : {}) })),
@@ -357,8 +358,8 @@ async function houseMap() {
   return text(JSON.stringify(out))
 }
 // Which model room a point in the model is in, from the model's room grid.
-function roomAtModel(M, at) {
-  const g = M.grid
+function roomAtModel(M, at, level = 0) {
+  const g = M.grids?.[level] || M.grid
   if (!g?.w) return ''
   const x = Math.floor((at[0] - g.x0) / g.cell), y = Math.floor((at[1] - g.z0) / g.cell)
   if (x < 0 || y < 0 || x >= g.w || y >= g.h) return ''
