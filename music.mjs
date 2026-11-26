@@ -97,6 +97,13 @@ export function songClock() {
 export const LEAD = { 'Apple Music': 1 }
 const SITES = { 'YouTube Music': 'https://music.youtube.com', SoundCloud: 'https://soundcloud.com', Spotify: 'https://open.spotify.com', 'Apple Music': 'https://music.apple.com', 'Amazon Music': 'https://music.amazon.com', TIDAL: 'https://tidal.com', Deezer: 'https://www.deezer.com', Bandcamp: 'https://bandcamp.com', YouTube: 'https://www.youtube.com' }
 const siteIcon = u => `/api/hub/site-icon?url=${encodeURIComponent(u)}`
+const secs = v => (Number.isFinite(v) && v >= 0 && v < 1e6 ? Math.round(v * 100) / 100 : null)
+// The song this PC is on, as one key (nothing playing: no song), and how the player shows it.
+export const songKey = m => (m.on || m.title ? `${m.app || ''}|${m.title || ''}|${m.artist || ''}|${Math.round(m.dur || 0)}` : '')
+export function pcNow(m, coverKey) {
+  const site = SITES[m.site] ? m.site : '', player = m.on ? String(m.app || '') : ''
+  return { from: 'pc', title: String(m.title || '').slice(0, 200), artist: String(m.artist || '').slice(0, 200), app: m.on ? site || appName(m.app) : 'This PC', icon: !m.on ? '' : site ? siteIcon(SITES[site]) : `/api/desk/icon?id=${encodeURIComponent(`pc:${player}`)}`, song: songKey(m), album: String(m.album || '').slice(0, 200), playing: !!m.playing, pos: secs(m.pos), dur: secs(m.dur), seek: !!m.seek, art: m.art ? `/api/music/art/${coverKey}.jpg` : '' }
+}
 export const validClientId = v => /^[0-9a-f]{32}$/i.test(String(v || ''))
 // Whose player the card shows: the one that's playing, else the one last seen with something on.
 export function pickNow(source, list) {
@@ -119,7 +126,6 @@ export function create({ here }) {
   let monitors = [], outputs = []
   const words = new Map()
   let cover = { key: '', body: null }, player = ''
-  const secs = v => (Number.isFinite(v) && v >= 0 && v < 1e6 ? Math.round(v * 100) / 100 : null)
 
   const clock = songClock()
   // What was read a moment ago, moved on to now: a song doesn't wait for whoever asks.
@@ -171,9 +177,9 @@ export function create({ here }) {
       if (key !== cover.key) cover = { key, body: Buffer.from(m.art, 'base64') }
     }
     player = m.on ? String(m.app || '') : ''
-    const song = m.on || m.title ? `${m.app || ''}|${m.title || ''}|${m.artist || ''}|${Math.round(m.dur || 0)}` : '' // nothing playing: no song, site = SITES[m.site] ? m.site : ''
+    const song = songKey(m)
     clock.see(song, m.raw, m.upd, !!m.playing, m.rate || 1)
-    const pc = pcs ? { from: 'pc', title: String(m.title || '').slice(0, 200), artist: String(m.artist || '').slice(0, 200), app: m.on ? site || appName(m.app) : 'This PC', icon: !m.on ? '' : site ? siteIcon(SITES[site]) : `/api/desk/icon?id=${encodeURIComponent(`pc:${player}`)}`, song, album: String(m.album || '').slice(0, 200), playing: !!m.playing, pos: secs(m.pos), dur: secs(m.dur), seek: !!m.seek, art: m.art ? `/api/music/art/${cover.key}.jpg` : '' } : null
+    const pc = pcs ? pcNow(m, cover.key) : null
     const now = pickNow(pref.source, [pc, sp, tv].filter(Boolean))
     const mons = (Array.isArray(pcs?.monitors) ? pcs.monitors : []).map(x => ({ id: String(x.id), name: String(x.name).slice(0, 60), level: Number(x.level) || 0, kind: String(x.kind), on: !pref.skip.includes(x.id) }))
     monitors = mons
