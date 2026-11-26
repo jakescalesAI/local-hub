@@ -427,6 +427,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   let hubIcon = '/icons/hub.svg'
   const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
   const IC = {
+    hub: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
     home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>',
     files: '<path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
@@ -447,7 +448,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     tv: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8 20h8M12 16.5V20"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.6 1z"/>',
   }
-  const TAB_IC = { home: 'home', drives: 'files', laptop: 'laptop', server: 'server', calendar: 'calendar', cloud: 'cloud', connections: 'connections', house: 'house', devices: 'devices', smart: 'smart', vaults: 'vaults' }
+  const TAB_IC = { home: 'hub', drives: 'files', laptop: 'laptop', server: 'server', calendar: 'calendar', cloud: 'cloud', connections: 'connections', house: 'home', devices: 'devices', smart: 'smart', vaults: 'vaults' }
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
   let wxBody = null
@@ -2517,7 +2518,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   // ── The entry code: to get into this page, or a place in it (lock.mjs keeps it; the pad is the TV's, tv/ui/lock.js) ──
   let LK = null, deskOk = false, lkUsed = {}, lkBusy = false, lkAt = Date.now()
   const lkSpan = () => Math.max((LK?.conf().after || 0) * 60_000, 1500)
-  const placeNow = () => (mirror.classList.contains('on') ? ['control', 'Your TV'] : phone.classList.contains('on') ? ['settings', 'Phone'] : sync.classList.contains('on') ? ['browser', 'Browser'] : set.classList.contains('on') ? ['settings', 'Settings'] : window.HubChat?.isOpen?.() ? ['assistant', 'Assistant'] : window.HubBrowser?.isOpen?.() ? ['browser', 'Browser'] : spotKey() === 'drives' ? ['files', 'Files'] : ['home', 'Home'])
+  const placeNow = () => (mirror.classList.contains('on') ? ['control', 'Your TV'] : phone.classList.contains('on') ? ['settings', 'Phone'] : sync.classList.contains('on') ? ['browser', 'Browser'] : set.classList.contains('on') ? ['settings', 'Settings'] : window.HubChat?.isOpen?.() ? ['assistant', 'Assistant'] : window.HubBrowser?.isOpen?.() ? ['browser', 'Browser'] : spotKey() === 'drives' ? ['files', 'Files'] : ['home', 'Hub'])
   async function guard() {
     if (!LK || lkBusy || LK.isOpen()) return
     if (!LK.locked('desk')) deskOk = true
@@ -2629,7 +2630,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   const nav = document.createElement('nav')
   nav.id = 'tvnav'
   nav.setAttribute('aria-label', 'LocalHub')
-  nav.innerHTML = `<div>${[['home', 'Home', IC.home], ['browser', 'Browser', IC.globe], ['assistant', 'Assistant', IC.mic], ['sidebar', 'Sidebar', IC.sideopen], ['settings', 'Settings', IC.gear]].map(([k, n, ic]) => `<button type="button" data-nav="${k}" aria-label="${n}"><b>${svg(ic)}</b><span>${n}</span></button>`).join('')}</div>`
+  nav.innerHTML = `<div>${[['home', 'Hub', IC.hub], ['browser', 'Browser', IC.globe], ['assistant', 'Assistant', IC.mic], ['sidebar', 'Sidebar', IC.sideopen], ['settings', 'Settings', IC.gear]].map(([k, n, ic]) => `<button type="button" data-nav="${k}" aria-label="${n}"><b>${svg(ic)}</b><span>${n}</span></button>`).join('')}</div>`
   document.body.append(nav)
   const askOn = () => document.documentElement.hasAttribute('data-askon')
   function setAsk(on) {

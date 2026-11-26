@@ -6,13 +6,17 @@
 // The back end is house.mjs; three.js comes from vendor/three, served by it.
 ;(() => {
   const S = {
-    look: 'model', roof: false, scans: [], plan: { rooms: [], pins: [], names: {}, erase: [], tidy: true }, brush: 0.4, hidden: 0, erasing: false,
+    part: 'map', look: 'model', roof: false, scans: [], plan: { rooms: [], pins: [], names: {}, erase: [], tidy: true }, brush: 0.4, hidden: 0, erasing: false,
     live: {}, devices: [], paired: [], edit: false, placing: null, sel: '', pick: null, msg: '', loaded: false, busy: '', step: 0.1, making: false,
   }
   let view = null // { THREE, renderer, scene, camera, controls, model (the scans), drawn (the model), el, frame }
   let MOD = null // house-model.js
   const css = document.createElement('style')
   css.textContent = `
+.hs-parts { display: inline-flex; gap: 2px; padding: 3px; margin: 0 0 14px; border-radius: 99px; background: var(--fill, rgba(255,255,255,.08)); }
+.hs-parts button { height: 32px; padding: 0 16px; border: 0; border-radius: 99px; background: none; color: var(--label-2, rgba(255,255,255,.7)); font: 600 14px var(--font); cursor: pointer; }
+.hs-parts button.on { background: var(--label, #fff); color: var(--bg, #000); }
+.hs[hidden], .hs-things[hidden] { display: none; }
 .hs { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; height: calc(100vh - 190px); min-height: 420px; }
 .hs-stage { position: relative; border-radius: 22px; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #1d2230, #0b0d12); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); transition: background .3s; }
 .hs-stage.paper { background: radial-gradient(120% 100% at 50% 20%, #f4f2ee, #e2ded7); }
@@ -814,6 +818,16 @@
   }
 
   document.addEventListener('click', e => {
+    const part = e.target.closest?.('[data-hspart]')
+    if (part) {
+      S.part = part.dataset.hspart
+      for (const b of document.querySelectorAll('[data-hspart]')) b.classList.toggle('on', b === part)
+      document.querySelector('.hs').hidden = S.part === 'things'
+      const box = document.querySelector('.hs-things')
+      box.hidden = S.part !== 'things'
+      if (S.part === 'things' && window.TABS.smart) box.innerHTML = window.TABS.smart.render()
+      return
+    }
     const root = e.target.closest?.('.hs')
     if (!root) return
     const t = e.target.closest('[data-hslevel],[data-hsidentify],[data-hsabove],[data-hslineup],[data-hslook],[data-hsmake],[data-hsmove],[data-hssquare],[data-hsscandel],[data-hsoturn],[data-hsodel],[data-hswdel],[data-hsunpick],[data-hsroof],[data-hsturn],[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
@@ -915,7 +929,7 @@
   window.__house = { S, view: () => view }
   let liveTimer = 0
   ;(window.TABS ||= {}).house = {
-    title: 'House',
+    title: 'Home',
     persistent: true,
     render() {
       setTimeout(async () => {
@@ -927,7 +941,12 @@
         clearInterval(liveTimer)
         liveTimer = setInterval(async () => { if (!document.querySelector('.hs')) return clearInterval(liveTimer); await pollLive(); if (!S.placing && !document.activeElement?.closest?.('.hs-side')) { await refreshModel(); paint() } }, 5000)
       })
-      return `<div class="hs"><div class="hs-stage"><div class="hs-pins"></div><div class="hs-bar"></div></div><div class="hs-side"></div></div>`
+      // Two parts: the home itself (the model, rooms, pins) and its smart things (tabs/smart.js, shown here).
+      const things = S.part === 'things' && window.TABS.smart
+      if (things) setTimeout(() => window.TABS.smart.render && document.querySelector('.hs-things') && (document.querySelector('.hs-things').innerHTML = window.TABS.smart.render()))
+      return `<div class="hs-parts"><button type="button" data-hspart="map"${things ? '' : ' class="on"'}>Rooms and map</button>${window.TABS.smart ? `<button type="button" data-hspart="things"${things ? ' class="on"' : ''}>Smart things</button>` : ''}</div>`
+        + `<div class="hs"${things ? ' hidden' : ''}><div class="hs-stage"><div class="hs-pins"></div><div class="hs-bar"></div></div><div class="hs-side"></div></div>`
+        + `<div class="hs-things"${things ? '' : ' hidden'}></div>`
     },
     refresh() {},
     async load(force) { if (force || !S.loaded) await load() },

@@ -202,12 +202,12 @@ TOOLS.push(
   },
   {
     name: 'house_map',
-    description: 'The House tab: the user’s home. The model read from their scans (rooms with ids, names, size and floor; furniture with ids, kind, name, room, size in metres and position; the wall colour), what is pinned where (the TV, this computer, Home Assistant lights, switches and thermostats, devices on the home network), each with what it is doing right now, and the devices on the network. Call this first for anything about a room, a thing or a device in the house ("is the living room TV on", "what’s the thermostat at", "name the rooms"), then use its ids with house_act or house_model.',
+    description: 'The Home tab (the house: rooms, the 3D model, pins): the user’s home. The model read from their scans (rooms with ids, names, size and floor; furniture with ids, kind, name, room, size in metres and position; the wall colour), what is pinned where (the TV, this computer, Home Assistant lights, switches and thermostats, devices on the home network), each with what it is doing right now, and the devices on the network. Call this first for anything about a room, a thing or a device in the house ("is the living room TV on", "what’s the thermostat at", "name the rooms"), then use its ids with house_act or house_model.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'house_model',
-    description: 'Change the House tab’s model of the home, by ids from house_map. rooms: [{ id, name?, floor? (wood|tile|stone|carpet|concrete), walls? "#rrggbb" (that room’s wall colour; "" for the house’s) }]. objects: [{ id, kind?, label?, at? [x, y] metres in the model, size? [width, depth, height], turn? 0-3 quarter turns, link? }] to change one; [{ id, remove: true }] to remove one; [{ kind, at, size?, label? }] (no id) to add one the scan missed. link ties a piece of furniture to what controls it, giving it a pin with live state that house_act can use: { kind: "tv" } the TV running LocalHub, { kind: "pc" } this computer, { kind: "device", target: "<hardware address from house_map’s network list>" }, { kind: "ha", target: "<Home Assistant entity, like media_player.bedroom_tv>" }; null unlinks. walls: [{ id, remove: true }] or [{ a: [x, y], b: [x, y] }] to add one. style: { walls?: "#rrggbb" (every room without its own colour), caps?: "#rrggbb" (the wall tops), theme?: light|dark|auto }. A new object or wall goes on the storey given as level (index in house_map’s levels), else the main floor. Colours are only changed when the user asks; pick a real colour for a name ("sage" → "#b7c9ae"). splits: [{ room, axis: "u"|"v", at, first, second }] divides one room into two along a straight line (an open-plan kitchen and living room): at is a position in the model (x for axis u, y for v); the part before keeps the room and is named first. notes: the whole text of what the family says about the home (floors, which room is which, corrections), which Identify with AI always follows: add to it, never drop what is there, when the user corrects the model. Kinds: sofa sectional armchair bed table coffeetable desk chair stool counter stove sink fridge cabinet dresser nightstand shelf tv monitor speaker toilet bath shower basin washer dryer plant lamp rug stairs box.',
+    description: 'Change the Home tab’s model of the home, by ids from house_map. rooms: [{ id, name?, floor? (wood|tile|stone|carpet|concrete), walls? "#rrggbb" (that room’s wall colour; "" for the house’s) }]. objects: [{ id, kind?, label?, at? [x, y] metres in the model, size? [width, depth, height], turn? 0-3 quarter turns, link? }] to change one; [{ id, remove: true }] to remove one; [{ kind, at, size?, label? }] (no id) to add one the scan missed. link ties a piece of furniture to what controls it, giving it a pin with live state that house_act can use: { kind: "tv" } the TV running LocalHub, { kind: "pc" } this computer, { kind: "device", target: "<hardware address from house_map’s network list>" }, { kind: "ha", target: "<Home Assistant entity, like media_player.bedroom_tv>" }; null unlinks. walls: [{ id, remove: true }] or [{ a: [x, y], b: [x, y] }] to add one. style: { walls?: "#rrggbb" (every room without its own colour), caps?: "#rrggbb" (the wall tops), theme?: light|dark|auto }. A new object or wall goes on the storey given as level (index in house_map’s levels), else the main floor. Colours are only changed when the user asks; pick a real colour for a name ("sage" → "#b7c9ae"). splits: [{ room, axis: "u"|"v", at, first, second }] divides one room into two along a straight line (an open-plan kitchen and living room): at is a position in the model (x for axis u, y for v); the part before keeps the room and is named first. notes: the whole text of what the family says about the home (floors, which room is which, corrections), which Identify with AI always follows: add to it, never drop what is there, when the user corrects the model. Kinds: sofa sectional armchair bed table coffeetable desk chair stool counter stove sink fridge cabinet dresser nightstand shelf tv monitor speaker toilet bath shower basin washer dryer plant lamp rug stairs box.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -413,14 +413,14 @@ async function houseMap() {
   const roomOf = id => M?.rooms.find(r => r.id === id)?.name || p.rooms.find(r => r.id === id)?.name || (M?.rooms.some(r => r.id === id) ? `unnamed room ${id}` : '')
   const scans = h.body.scans || []
   const out = {
-    scans: scans.length ? scans.map(s => s.name) : 'none yet: the sample house is shown; the user adds a scan in the House tab',
+    scans: scans.length ? scans.map(s => s.name) : 'none yet: the sample house is shown; the user adds a scan in the Home tab',
     model: M ? {
       note: 'Positions are metres in the model’s own frame. Rooms with no name need one: suggest one from the furniture in them, then confirm with the user.',
       style: M.style,
       levels: (M.levels || []).map((l, i) => ({ level: i, name: l.name, main: i === (M.main || 0) })),
       rooms: M.rooms.map(r => ({ id: r.id, level: r.level ?? 0, name: r.name || null, area_m2: r.area, floor: r.floor, ...(r.walls ? { walls: r.walls } : {}) })),
       objects: M.objects.map(o => { const pin = p.pins.find(x => x.obj === o.id); return { id: o.id, level: o.level ?? 0, kind: o.kind, ...(o.label ? { label: o.label } : {}), room: roomOf(roomAtModel(M, o.at, o.level ?? 0)) || null, at: o.at, size: o.size, facing: ['+y', '+x', '-y', '-x'][o.turn || 0], ...(pin ? { pin: pin.id } : {}) } }),
-    } : (scans.length ? 'not made yet: the user chooses Make model in the House tab' : null),
+    } : (scans.length ? 'not made yet: the user chooses Make model in the Home tab' : null),
     hand_named_rooms: p.rooms.map(r => r.name),
     notes: p.notes || '',
     pins: p.pins.map(x => ({ id: x.id, label: x.label, kind: x.kind, room: roomOf(x.room), ...(x.kind === 'ha' ? { entity: x.target } : x.kind === 'device' ? { device: x.target } : {}), ...(x.obj ? { object: x.obj } : {}), now: st[x.id]?.text || '', on: st[x.id]?.on ?? null, ...(st[x.id]?.level != null ? { set_to: st[x.id].level } : {}) })),
@@ -442,7 +442,7 @@ function roomAtModel(M, at, level = 0) {
 async function houseModel(args = {}) {
   const r = await hub('/api/house/model', { method: 'POST', body: JSON.stringify(args) })
   if (r.status !== 200) return text(r.body?.error || `HTTP ${r.status}`, true)
-  return text(r.body.changed?.length ? `Changed ${r.body.changed.join(', ')}. The House tab shows it now.` : 'Nothing matched those ids: call house_map for them.')
+  return text(r.body.changed?.length ? `Changed ${r.body.changed.join(', ')}. The Home tab shows it now.` : 'Nothing matched those ids: call house_map for them.')
 }
 const houseAct = ({ pin, action, value } = {}) => acted('/api/house/act', { pin, action, value })
 // The smart home (smarthome.mjs). Its cards share the Connections card path, so the chat shows them the same way.

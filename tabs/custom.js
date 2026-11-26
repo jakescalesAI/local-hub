@@ -51,7 +51,7 @@
 
   // Labels, icons and app-tile colours (two stops of one hue) for every tab and the Chat app.
   const META = {
-    home: { label: 'Home', icon: 'home', tint: ['#8e8e93', '#636366'] },
+    home: { label: 'Hub', icon: 'home', tint: ['#8e8e93', '#636366'] }, // the launcher; Home is the house tab
     laptop: { label: 'Laptop', icon: 'laptop', tint: ['#5ac8fa', '#007aff'] },
     server: { label: 'Server', icon: 'server', tint: ['#5ee08a', '#28a745'] },
     drives: { label: CONF.addons?.drives?.on ? 'Drives' : 'Files', icon: 'drives', tint: ['#a1a1aa', '#5b5b66'] },
