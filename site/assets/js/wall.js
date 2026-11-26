@@ -10,12 +10,14 @@
 
   var SCREENS = ["home-sand", "cal-month", "chat-hotel", "add-widget", "cal-agenda", "edit-home", "style-light", "search-out", "cal-week", "chat-trip", "home-graphite"]
   var SLICES = 16
-  var CAMERA = 1.6 // camera distance, as a multiple of the cylinder's radius
+  var CAMERA = 2.4 // camera distance, as a multiple of the cylinder's radius (further back: less stretch at the edges)
   var MAX_WIDTH = 55 // a tile is never wider than this share of the row, so a phone still shows its neighbours
   var ASPECT = 1.6
-  var TILE = 56 // tile height, % of the row's height
+  var TILE = 70 // tile height, % of the row's height
   var GAP = 6 // % of a tile's height
-  var BEND = (64 * Math.PI) / 180 // how far round the arc the row's edge sits
+  // How far round the arc the row's edge sits. Past about 55° the screens at the sides turn nearly edge-on and smear
+  // into bright streaks, so the bend stops short of that.
+  var BEND = (54 * Math.PI) / 180
   var SPEED = 6 // seconds to advance by one tile
 
   var root = document.documentElement
