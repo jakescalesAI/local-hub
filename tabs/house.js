@@ -3,7 +3,7 @@
 // doing now and can turn it on or off from the map. Until a scan is added, a sample house shows how it works.
 // The back end is house.mjs; three.js comes from vendor/three, served by it.
 ;(() => {
-  const S = { scan: null, plan: { rooms: [], pins: [], names: {} }, live: {}, devices: [], paired: [], edit: false, placing: null, sel: '', msg: '', loaded: false, busy: '' }
+  const S = { scan: null, plan: { rooms: [], pins: [], names: {}, erase: [], tidy: true }, brush: 0.4, hidden: 0, erasing: false, live: {}, devices: [], paired: [], edit: false, placing: null, sel: '', msg: '', loaded: false, busy: '' }
   let view = null // { THREE, renderer, scene, camera, controls, model, el, frame }
   const css = document.createElement('style')
   css.textContent = `
@@ -120,6 +120,8 @@
     } else model = sampleHouse(THREE)
     scene.add(model)
     view.model = model
+    prepare(model)
+    cleanup()
     // Fit the camera to it.
     const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3())
     const r = Math.max(size.x, size.z, 4)
@@ -143,6 +145,80 @@
     return g
   }
 
+  // ---------- cleaning a scan: loose bits, and what the Eraser hid ----------
+  // Each mesh keeps its whole index (userData.full) and shows only the triangles that stay; the file never changes.
+  function prepare(model) {
+    model.updateMatrixWorld(true)
+    model.traverse(o => {
+      if (!o.isMesh || !o.geometry?.attributes?.position) return
+      const g = o.geometry, n = g.attributes.position.count
+      if (!g.index) { const a = new Uint32Array(n); for (let i = 0; i < n; i++) a[i] = i; g.setIndex(new view.THREE.BufferAttribute(a, 1)) }
+      o.userData.full = Uint32Array.from(g.index.array)
+    })
+    view.loose = null
+  }
+  // Pieces of the scan not joined to the rest: anything under 2.5 m across and under 2% of the scan is most likely
+  // someone who walked past, or a reflection. A person standing still is joined to the floor: the Eraser is for that.
+  function findLoose(model) {
+    const THREE = view.THREE, keyOf = new Map(), parent = [], v = new THREE.Vector3()
+    const find = a => { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a] } return a }
+    const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[a] = b }
+    const meshes = []
+    model.traverse(o => { if (o.isMesh && o.userData.full) meshes.push(o) })
+    const ids = meshes.map(o => {
+      const pos = o.geometry.attributes.position, out = new Int32Array(pos.count)
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld)
+        const k = `${Math.round(v.x * 100)},${Math.round(v.y * 100)},${Math.round(v.z * 100)}`
+        let id = keyOf.get(k)
+        if (id === undefined) { id = parent.length; parent.push(id); keyOf.set(k, id) }
+        out[i] = id
+      }
+      return out
+    })
+    meshes.forEach((o, m) => { const f = o.userData.full, id = ids[m]; for (let t = 0; t < f.length; t += 3) { join(id[f[t]], id[f[t + 1]]); join(id[f[t]], id[f[t + 2]]) } })
+    const count = new Map(), box = new Map()
+    meshes.forEach((o, m) => {
+      const f = o.userData.full, id = ids[m], pos = o.geometry.attributes.position
+      for (let t = 0; t < f.length; t += 3) {
+        const c = find(id[f[t]])
+        count.set(c, (count.get(c) || 0) + 1)
+        let b = box.get(c)
+        if (!b) box.set(c, b = new THREE.Box3())
+        b.expandByPoint(v.fromBufferAttribute(pos, f[t]).applyMatrix4(o.matrixWorld))
+      }
+    })
+    const total = [...count.values()].reduce((a, b) => a + b, 0), size = new THREE.Vector3()
+    const loose = new Set([...count].filter(([c, n]) => n < total * 0.02 && box.get(c).getSize(size).length() < 2.5).map(([c]) => c))
+    return meshes.map((o, m) => { const f = o.userData.full, id = ids[m], out = new Uint8Array(f.length / 3); for (let t = 0; t < f.length; t += 3) out[t / 3] = loose.has(find(id[f[t]])) ? 1 : 0; return out })
+  }
+  function cleanup() {
+    const model = view?.model
+    if (!model) return
+    const THREE = view.THREE, meshes = []
+    model.traverse(o => { if (o.isMesh && o.userData.full) meshes.push(o) })
+    const tidy = S.plan.tidy !== false && !model.userData.sample
+    if (tidy && !view.loose) view.loose = findLoose(model)
+    const spheres = (S.plan.erase || []).map(e => ({ c: new THREE.Vector3(...e.pos), r2: e.r * e.r }))
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+    let hidden = 0
+    meshes.forEach((o, m) => {
+      const f = o.userData.full, pos = o.geometry.attributes.position, keep = []
+      for (let t = 0; t < f.length; t += 3) {
+        if (tidy && view.loose[m][t / 3]) { hidden++; continue }
+        if (spheres.length) {
+          a.fromBufferAttribute(pos, f[t]); b.fromBufferAttribute(pos, f[t + 1]); c.fromBufferAttribute(pos, f[t + 2])
+          a.add(b).add(c).multiplyScalar(1 / 3).applyMatrix4(o.matrixWorld)
+          if (spheres.some(s => a.distanceToSquared(s.c) < s.r2)) { hidden++; continue }
+        }
+        keep.push(f[t], f[t + 1], f[t + 2])
+      }
+      o.geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(keep), 1))
+      o.geometry.computeBoundingSphere()
+    })
+    S.hidden = hidden
+  }
+
   function screenOf(pos) {
     const { THREE, camera, el } = view
     const v = new THREE.Vector3(...pos).project(camera)
@@ -160,6 +236,15 @@
     }
   }
   function onStageClick(e) {
+    if (S.erasing && view?.model) {
+      const { THREE, camera, renderer } = view, r = renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster()
+      ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera)
+      const hit = ray.intersectObject(view.model, true)[0]
+      if (!hit) return
+      S.plan.erase = [...(S.plan.erase || []), { pos: [hit.point.x, hit.point.y, hit.point.z].map(v => Math.round(v * 1000) / 1000), r: S.brush }]
+      cleanup()
+      return savePlan()
+    }
     if (!S.placing || !view?.model) return
     const { THREE, camera, renderer } = view, r = renderer.domElement.getBoundingClientRect()
     const ray = new THREE.Raycaster()
@@ -223,12 +308,16 @@
     root.querySelector('.hs-bar').innerHTML = barHTML()
     root.querySelector('.hs-hint')?.remove()
     if (S.placing && !S.placing.pos) root.querySelector('.hs-stage').insertAdjacentHTML('beforeend', '<div class="hs-hint">Click where it is in the house</div>')
+    else if (S.erasing) root.querySelector('.hs-stage').insertAdjacentHTML('beforeend', '<div class="hs-hint">Click on a person, or anything else, to hide it</div>')
+    root.querySelector('.hs-stage').classList.toggle('placing', !!S.erasing || (!!S.placing && !S.placing.pos))
     placePins()
   }
   const barHTML = () => `<button type="button" class="hs-b" data-hsupload>${S.scan ? 'Replace scan' : 'Add your scan'}</button>`
     + `<button type="button" class="hs-b${S.edit ? ' on' : ''}" data-hsedit>${S.edit ? 'Done' : 'Edit'}</button>`
-    + (S.edit ? `<button type="button" class="hs-b" data-hsplace="room">Name a room</button><button type="button" class="hs-b" data-hsplace="pin">Add a pin</button>` : '')
-    + `<span class="hs-tag">${S.scan ? `${E(S.scan.name)} · ${Math.round(S.scan.size / 2 ** 20)} MB` : 'Sample house: add your own scan (.glb)'}</span>`
+    + (S.edit ? `<button type="button" class="hs-b" data-hsplace="room">Name a room</button><button type="button" class="hs-b" data-hsplace="pin">Add a pin</button><button type="button" class="hs-b${S.erasing ? ' on' : ''}" data-hserase>Eraser</button>` : '')
+    + (S.edit && S.erasing ? `<label class="hs-b" style="display:flex;align-items:center;gap:8px">Size<input type="range" min="0.1" max="1.5" step="0.05" value="${S.brush}" data-hsbrush style="width:90px"></label><button type="button" class="hs-b" data-hsundo${(S.plan.erase || []).length ? '' : ' disabled'}>Undo</button><button type="button" class="hs-b" data-hsreset${(S.plan.erase || []).length ? '' : ' disabled'}>Show all</button>` : '')
+    + (S.edit && S.scan ? `<button type="button" class="hs-b${S.plan.tidy !== false ? ' on' : ''}" data-hstidy title="Hide loose bits that float apart from the house, like someone walking past">Tidy ${S.plan.tidy !== false ? 'on' : 'off'}</button>` : '')
+    + `<span class="hs-tag">${S.scan ? `${E(S.scan.name)} · ${Math.round(S.scan.size / 2 ** 20)} MB${S.hidden ? ` · ${S.hidden.toLocaleString()} bits hidden` : ''}` : 'Sample house: add your own scan (.glb)'}</span>`
     + '<input type="file" accept=".glb,model/gltf-binary" hidden data-hsfile>'
 
   async function upload(file) {
@@ -247,11 +336,15 @@
   document.addEventListener('click', e => {
     const root = e.target.closest?.('.hs')
     if (!root) return
-    const t = e.target.closest('[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
+    const t = e.target.closest('[data-hserase],[data-hsundo],[data-hsreset],[data-hstidy],[data-hsupload],[data-hsedit],[data-hsplace],[data-hscancel],[data-hsfly],[data-hspick],[data-hsact],[data-hsdel],[data-hspindev],.hs-pin')
     if (!t) return
+    if (t.matches('[data-hserase]')) { S.erasing = !S.erasing; S.placing = null; return paint() }
+    if (t.matches('[data-hsundo]')) { S.plan.erase = (S.plan.erase || []).slice(0, -1); cleanup(); return savePlan() }
+    if (t.matches('[data-hsreset]')) { S.plan.erase = []; cleanup(); return savePlan() }
+    if (t.matches('[data-hstidy]')) { S.plan.tidy = S.plan.tidy === false; cleanup(); return savePlan() }
     if (t.matches('[data-hsupload]')) return root.querySelector('[data-hsfile]').click()
-    if (t.matches('[data-hsedit]')) { S.edit = !S.edit; S.placing = null; return paint() }
-    if (t.matches('[data-hsplace]')) { S.placing = { kind: t.dataset.hsplace }; return paint() }
+    if (t.matches('[data-hsedit]')) { S.edit = !S.edit; S.placing = null; S.erasing = false; return paint() }
+    if (t.matches('[data-hsplace]')) { S.placing = { kind: t.dataset.hsplace }; S.erasing = false; return paint() }
     if (t.matches('[data-hscancel]')) { S.placing = null; return paint() }
     if (t.matches('[data-hsfly]')) { const r = S.plan.rooms.find(x => x.id === t.dataset.hsfly); if (r) flyTo(r.pos); return }
     if (t.matches('[data-hspick]') || t.matches('.hs-pin')) {
@@ -266,6 +359,7 @@
   })
   document.addEventListener('change', e => {
     if (e.target.matches?.('.hs [data-hsfile]')) upload(e.target.files[0])
+    if (e.target.matches?.('.hs [data-hsbrush]')) S.brush = Number(e.target.value) || 0.4
     if (e.target.matches?.('.hs [data-hsname]')) { const v = e.target.value.trim(); if (v) S.plan.names[e.target.dataset.hsname] = v; else delete S.plan.names[e.target.dataset.hsname]; savePlan() }
   })
   document.addEventListener('submit', e => {

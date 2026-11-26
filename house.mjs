@@ -1,10 +1,10 @@
 // House: a 3D scan of the home, its rooms, and pins that tie a place in it to something LocalHub can see and control.
 //
-//   GET    /api/house                     -> { scan: { name, size, at } | null, plan: { rooms, pins, names } }
+//   GET    /api/house                     -> { scan: { name, size, at } | null, plan: { rooms, pins, names, erase, tidy } }
 //   PUT    /api/house/scan                <a .glb file> (x-name: its file name) keeps it as the house's scan
 //   DELETE /api/house/scan                forgets the scan (the rooms and pins stay)
 //   GET    /api/house/scan.glb            the scan
-//   POST   /api/house/plan                { rooms, pins, names } the whole plan, checked and kept
+//   POST   /api/house/plan                { rooms, pins, names, erase, tidy } the whole plan, checked and kept
 //   GET    /api/house/devices             -> { devices: [{ ip, mac, name, kind, paired?, here? }] } what is on the home network
 //   GET    /api/house/live                -> { pins: { <id>: { on?, text, level? } } } what each pin's thing is doing now
 //   POST   /api/house/act                 { pin, action, value? } turns it on or off, plays or pauses, sets a temperature
@@ -43,7 +43,11 @@ export function cleanPlan(p) {
   }).filter(x => ID_RE.test(x.id) && x.pos && (x.kind !== 'device' || MAC_RE.test(x.target)) && (x.kind !== 'ha' || /^[a-z_]+\.[\w]+$/.test(x.target)))
   const names = {}
   for (const [mac, name] of Object.entries(p?.names && typeof p.names === 'object' ? p.names : {}).slice(0, 300)) if (MAC_RE.test(mac) && str(name, 40)) names[mac] = str(name, 40)
-  return { rooms, pins, names }
+  // What the Eraser hid: spots and a radius, applied when the scan is shown (the file itself is never changed).
+  const erase = (Array.isArray(p?.erase) ? p.erase : []).slice(-500).map(e => ({ pos: vec(e?.pos), r: Math.min(2, Math.max(0.05, num(e?.r) || 0.4)) })).filter(e => e.pos)
+  // Loose bits floating apart from the house (someone walking past) are hidden unless this is turned off.
+  const tidy = p?.tidy !== false
+  return { rooms, pins, names, erase, tidy }
 }
 
 /** Windows' and Linux's neighbour tables -> [{ ip, mac }] for the home network's own addresses. */
