@@ -1972,6 +1972,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
       { id: 'tvsetup', t1: 'Set up a TV', t2: 'Put LocalHub TV on a television and pair it', v: '' },
       { id: 'browserpage', t1: 'Browser', t2: 'Runs on this computer. Any paired device can use it: the same tabs and sign-ins everywhere', v: 'Open' },
       { id: 'musicpage', t1: 'Music platforms', t2: 'What the music widget plays and controls', v: MU?.spotify?.connected ? 'Spotify' : MU?.pc ? 'This PC' : '' },
+      { id: 'vaultspage', t1: 'Password vaults', t2: '1Password and Bitwarden: what the assistant may suggest, never a password', v: '' },
       ...(window.HUB_CONNECTIONS ? [{ id: 'connections', t1: 'Services', t2: 'Gmail, Notion, GitHub and the rest the assistant can use', v: DV.services }] : []),
       { id: 'lockpage', t1: 'Entry code', t2: 'A 4- or 6-digit code to get into the TV, this computer, or places you choose', v: LK?.conf().on ? `On, ${LK.conf().digits} digits` : 'Off', on: !!LK?.conf().on },
       { group: 'Assistant' },

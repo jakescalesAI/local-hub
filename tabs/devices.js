@@ -219,7 +219,7 @@
   }
 
   document.addEventListener('click', e => {
-    const t = (e.composedPath?.()[0] || e.target).closest?.('[data-dv], [data-dv-connect], [data-dv-refresh], [data-dv-hidden]')
+    const t = (e.composedPath?.()[0] || e.target).closest?.('[data-dv], [data-dv-connect], [data-dv-refresh], [data-dv-hidden], [data-dv-panel]')
     if (!t || !t.closest('.dv-page')) return
     if (t.dataset.dv) openDevice(t.dataset.dv)
     else if ('dvConnect' in t.dataset) openConnect()
