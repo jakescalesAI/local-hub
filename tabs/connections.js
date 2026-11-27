@@ -2,7 +2,7 @@
 // window.HUB_CONNECT(id) opens a service's sheet from anywhere: Home, a tab that says "not connected", a chat card.
 // window.HUB_CONNECTIONS() opens this page. A key typed here goes to the server once and is never kept or shown again.
 ;(() => {
-  const S = { list: null, at: 0, error: '' }
+  const S = { list: null, at: 0, error: '', apps: [], activity: [], asks: [] }
   const byId = id => S.list?.find(c => c.id === id)
 
   const css = document.createElement('style')
@@ -26,8 +26,8 @@
 .cn-steps ol { margin: 10px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
 .cn-steps p { margin: 10px 0 0; }
 .cn-steps a { color: var(--blue); text-decoration: none; }
-.hw-row select[data-perm] { appearance: none; -webkit-appearance: none; height: 30px; max-width: 60%; padding: 0 26px 0 10px; border: 0; border-radius: 8px; color: var(--label); font: 15px var(--font); letter-spacing: -0.016em; background: var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 9px center; }
-.hw-row select[data-perm]:focus { outline: 0; box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--blue) 30%, transparent); }
+.hw-row select[data-perm], .hw-row select[data-app] { appearance: none; -webkit-appearance: none; height: 30px; max-width: 60%; padding: 0 26px 0 10px; border: 0; border-radius: 8px; color: var(--label); font: 15px var(--font); letter-spacing: -0.016em; background: var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 9px center; }
+.hw-row select[data-perm]:focus, .hw-row select[data-app]:focus { outline: 0; box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--blue) 30%, transparent); }
 .cn-field input[type="file"] { display: flex; align-items: center; height: 40px; padding: 5px; font-size: 15px; color: var(--label-2); }
 .cn-field input[type="file"]::file-selector-button { height: 30px; margin-right: 10px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--thumb); box-shadow: var(--thumb-shadow); color: var(--label); font: 600 15px var(--font); letter-spacing: -0.016em; cursor: pointer; }
 .alert p { white-space: pre-line; overflow-wrap: anywhere; }
@@ -40,6 +40,16 @@
 .cn-state { flex: none; color: var(--label-2); font-size: 13px; letter-spacing: -0.006em; }
 .cn-state.on { color: var(--green); }
 .cn-rowbtn { flex: none; color: var(--blue); font-size: 15px; font-weight: 600; padding: 4px 0 4px 8px; }
+.cn-rowbtn.red { color: var(--red); }
+.cn-ask { display: flex; align-items: center; gap: 12px; padding: 11px 16px; }
+.cn-ask .txt { flex: 1; min-width: 0; }
+.cn-ask .t2 { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cn-log { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; font-size: 15px; letter-spacing: -0.016em; }
+.cn-log .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cn-log .when { flex: none; color: var(--label-2); font-size: 13px; }
+.cn-log .res { flex: none; font-size: 13px; font-weight: 600; color: var(--label-2); }
+.cn-log .res.ok { color: var(--green); }
+.cn-log .res.no { color: var(--red); }
 `
   document.head.append(css)
 
@@ -51,8 +61,11 @@
   const load = async force => {
     if (S.list && !force && Date.now() - S.at < 15e3) return
     try {
-      const r = await api('/api/connections')
+      const [r, act, asks] = await Promise.all([api('/api/connections'), api('/api/connections/activity?limit=40').catch(() => null), api('/api/connections/asks').catch(() => null)])
       S.list = r.connections
+      S.apps = r.apps || []
+      S.activity = act?.activity || []
+      S.asks = asks?.asks || []
       S.localCommands = r.localCommands === true
       S.at = Date.now()
       S.error = ''
@@ -60,9 +73,35 @@
     if (typeof env !== 'undefined' && env === 'connections') render()
   }
 
+  // Minutes, hours, then the date: how long since a connection or a call was used.
+  const when = t => {
+    if (!t) return ''
+    const s = Math.round((Date.now() - t) / 1000)
+    if (s < 60) return 'just now'
+    if (s < 3600) return `${Math.round(s / 60)} min ago`
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`
+    return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' })
+  }
   const stateText = c => {
     if (!c.connected) return 'Not connected'
-    return c.account ? `Connected as ${c.account}` : 'Connected'
+    const who = c.account ? `Connected as ${c.account}` : 'Connected'
+    return c.usedAt ? `${who} · used ${when(c.usedAt)}${c.usedBy ? ` by ${c.usedBy}` : ''}` : `${who} · not used yet`
+  }
+  const appName = id => S.apps.find(a => a.id === id)?.name || (id === 'hub' ? 'LocalHub' : id)
+  const connName = id => byId(id)?.name || id
+  // What each app may use, by connection. Only connected ones are worth a switch.
+  const allowedFor = app => (S.list || []).filter(c => c.connected && c.apps?.[app] === 'allow')
+  const RESULT = { ok: ['Done', 'ok'], allowed: ['Allowed', 'ok'], asked: ['Asked', ''], denied: ['Denied', 'no'], refused: ['Refused', 'no'], failed: ['Failed', 'no'] }
+  const logRow = l => {
+    const [word, cls] = RESULT[l.result] || [l.result || '', '']
+    const what = `${appName(l.caller)} · ${connName(l.connection)}${l.action ? ` · ${l.action}` : ''}`
+    return `<div class="row cn-log" title="${esc(`${what}${l.reason ? ` (${l.reason})` : ''}`)}"><span class="txt">${esc(what)}</span><span class="res ${cls}">${esc(word)}</span><span class="when">${esc(when(Date.parse(l.at)))}</span></div>`
+  }
+  const askRow = a => `<div class="row cn-ask"><span class="txt"><div class="t1">${esc(a.what)}</div><div class="t2">${esc(a.label)}</div></span><button type="button" class="cn-rowbtn red" data-ask="${esc(a.id)}" data-allow="0">Deny</button><button type="button" class="cn-rowbtn" data-ask="${esc(a.id)}" data-allow="1">Allow</button></div>`
+  const appRow = a => {
+    const n = allowedFor(a.id).length
+    const t2 = a.id === 'assistant' ? (n ? `May use ${n} connected service${n === 1 ? '' : 's'}` : 'Nothing allowed') : n ? `Through the gateway · ${n} allowed` : 'Through the gateway · nothing allowed yet'
+    return `<div class="row"><button class="row-line tap" data-cn-app="${esc(a.id)}"><span class="txt"><div class="t1">${esc(a.name)}</div><div class="t2">${esc(t2)}</div></span><span class="get">Manage</span></button></div>`
   }
   const row = c => `<div class="row" data-hay="${esc([c.name, c.category, c.connected ? 'connected' : ''].join(' ').toLowerCase())}"><button class="row-line tap" data-cn="${esc(c.id)}"><span class="txt"><div class="t1">${esc(c.name)}</div><div class="t2">${esc(stateText(c))}</div></span><span class="get">${c.connected ? 'Manage' : 'Connect'}</span></button></div>`
 
@@ -73,7 +112,10 @@
     const cats = [...new Set(S.list.filter(c => !c.connected && !c.custom).map(c => c.category))].sort()
     const custom = S.list.filter(c => c.custom && !c.connected)
     return `<div class="cn-page"><div class="cn-page-actions"><button class="hw-btn" data-cn-add>Add Your Own</button><a class="hw-btn" href="/api/connections/export" download>Export</a><button class="hw-btn" data-cn-import>Import</button></div>${[
+      group('cn-asks', 'Waiting for You', '', S.asks.map(askRow)),
       group('cn-on', 'Connected', '', on.map(row)),
+      group('cn-apps', 'Apps', 'Which of your connections each app may use. Claude, ChatGPT and OpenBot reach them through the hub gateway, and every change they make asks you first.', S.apps.map(appRow)),
+      group('cn-activity', 'Activity', 'Every call: when, which app, which service and what. Never a key or what was sent.', S.activity.slice(0, 25).map(logRow)),
       ...cats.map(cat => group(`cn-${cat}`, esc(cat), '', S.list.filter(c => !c.connected && !c.custom && c.category === cat).map(row))),
       group('cn-custom', 'Your Connections', '', custom.map(row)),
     ].join('')}</div>`
@@ -81,9 +123,11 @@
 
   // Sits on the document, so any page's button can use data-connect="<id>" to open a sheet.
   document.addEventListener('click', e => {
-    const t = (e.composedPath?.()[0] || e.target).closest?.('[data-cn], [data-connect], [data-cn-add], [data-cn-import]')
+    const t = (e.composedPath?.()[0] || e.target).closest?.('[data-cn], [data-connect], [data-cn-add], [data-cn-import], [data-cn-app], [data-ask]')
     if (!t) return
-    if (t.dataset.cn || t.dataset.connect) { e.preventDefault(); openSheet(t.dataset.cn || t.dataset.connect) }
+    if (t.dataset.ask) answerAsk(t)
+    else if (t.dataset.cnApp) openApp(t.dataset.cnApp)
+    else if (t.dataset.cn || t.dataset.connect) { e.preventDefault(); openSheet(t.dataset.cn || t.dataset.connect) }
     else if ('cnAdd' in t.dataset) openCustom()
     else if ('cnImport' in t.dataset) importFile()
   })
@@ -119,11 +163,17 @@
     paint(sheet, c, false)
   }
 
-  const permRow = c => `<section class="hw-dsec"><h3>What the assistant may do</h3><div class="hw-dlist">
+  const permRow = c => `<section class="hw-dsec"><h3>Reading and changes</h3><div class="hw-dlist">
     <label class="hw-row"><span class="t">Read</span><select data-perm="read" class="cn-sub" aria-label="Read"><option value="on"${c.permissions.read === 'on' ? ' selected' : ''}>On</option><option value="off"${c.permissions.read === 'off' ? ' selected' : ''}>Off</option></select></label>
     <label class="hw-row"><span class="t">Make changes</span><select data-perm="write" class="cn-sub" aria-label="Make changes"><option value="ask"${c.permissions.write === 'ask' ? ' selected' : ''}>Ask me each time</option><option value="allow"${c.permissions.write === 'allow' ? ' selected' : ''}>Allow</option><option value="off"${c.permissions.write === 'off' ? ' selected' : ''}>Off</option></select></label>
   </div></section>`
 
+  const accessSelect = (app, c) => `<select data-app="${esc(app)}" data-conn="${esc(c.id)}" class="cn-sub" aria-label="${esc(appName(app))}"><option value="allow"${c.apps?.[app] === 'allow' ? ' selected' : ''}>Allowed</option><option value="revoked"${c.apps?.[app] !== 'allow' ? ' selected' : ''}>Not allowed</option></select>`
+  const appsRow = c => `<section class="hw-dsec"><h3>Which apps may use it</h3><div class="hw-dlist">${S.apps.map(a => `<label class="hw-row"><span class="t">${esc(a.name)}</span>${accessSelect(a.id, c)}</label>`).join('')}</div></section>`
+  const setAccess = async (app, conn, allow) => {
+    const r = await post('/access', { caller: app, connection: conn, allow })
+    if (r.connections) S.list = r.connections
+  }
   const short = c => esc(c.name.replace(/\s*\(.*\)$/, ''))
   const linkText = c => (c.auth === 'calendarFeed' ? 'Open your calendar’s settings' : c.signIn && !c.signIn.givesKey ? `Open the ${short(c)} setup page` : `Get a key from ${short(c)}`)
   const linked = text => esc(text).replace(/https?:\/\/[^\s<]*[^\s<.,;:)]/g, u => /\/\/(127\.|localhost)/.test(u) ? u : `<a target="_blank" rel="noopener noreferrer" href="${u}">${u.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a>`)
@@ -158,7 +208,7 @@
       parts.push(c.fields.map((f, i) => fieldHtml(f, i)).join(''))
       parts.push('</div>')
     }
-    if (c.connected && !lists) parts.push(permRow(c))
+    if (c.connected && !lists) parts.push(permRow(c), appsRow(c))
     if (c.mcp?.auth === 'bearer' && !c.connected) parts.push(`<section class="hw-dsec"><h3>Official MCP server</h3><div class="hw-dlist"><div class="hw-row"><span class="t ell">${esc(c.mcp.url)}</span></div></div></section>`)
     body.innerHTML = parts.join('')
     foot.innerHTML = away
@@ -172,6 +222,11 @@
     body.querySelector('input')?.focus({ preventScroll: true })
 
     body.onchange = async e => {
+      const app = e.target.dataset?.app
+      if (app) {
+        try { await setAccess(app, c.id, e.target.value === 'allow'); swap(byId(c.id)) } catch (err) { e.target.value = c.apps?.[app] === 'allow' ? 'allow' : 'revoked'; message(body, 'bad', err.message) }
+        return
+      }
       const p = e.target.dataset?.perm
       if (!p) return
       try { const r = await post(`/${c.id}/permission`, { [p]: e.target.value }); swap(r.connection) } catch (err) { e.target.value = c.permissions[p]; message(body, 'bad', err.message) }
@@ -268,6 +323,44 @@
       setTimeout(tick, 2500)
     }
     setTimeout(tick, 2500)
+  }
+
+  /* ---------- apps and their cards ---------- */
+
+  function openApp(app) {
+    const a = S.apps.find(x => x.id === app)
+    if (!a) return
+    const sheet = window.HUB_SHEET({ title: a.name, onClose: () => { if (env === 'connections') render() } })
+    const paintApp = () => {
+      const on = (S.list || []).filter(c => c.connected)
+      sheet.body.innerHTML = `<p class="cn-help">${a.gateway ? `${esc(a.name)} reaches these through the hub gateway on this computer. It never sees a key, and every change it asks to make waits for your Allow here.` : 'What the assistant in this hub may read and use. Changes still follow each service’s own setting.'}</p><div class="cn-msg-slot"></div>${on.length
+        ? `<section class="hw-dsec"><h3>Connected services</h3><div class="hw-dlist">${on.map(c => `<label class="hw-row"><span class="t ell">${esc(c.name)}</span>${accessSelect(app, c)}</label>`).join('')}</div></section>`
+        : '<p class="cn-help">Nothing is connected yet.</p>'}`
+      sheet.foot.innerHTML = allowedFor(app).length ? '<button type="button" class="hw-btn red" data-do="revoke-all">Revoke All</button>' : ''
+      sheet.foot.hidden = !sheet.foot.innerHTML
+    }
+    paintApp()
+    sheet.body.onchange = async e => {
+      const conn = e.target.dataset?.conn
+      if (!conn) return
+      try { await setAccess(app, conn, e.target.value === 'allow'); paintApp() } catch (err) { message(sheet.body, 'bad', err.message) }
+    }
+    sheet.foot.onclick = async e => {
+      if (e.target.closest('[data-do]')?.dataset.do !== 'revoke-all') return
+      const ok = await alertBox({ title: `Revoke everything for ${a.name}?`, message: `${a.name} can’t use any connection until you allow one again. A change it’s waiting on is denied.`, ok: 'Revoke All', danger: true })
+      if (!ok) return
+      try { const r = await post('/access', { caller: app, all: true, allow: false }); if (r.connections) S.list = r.connections; S.at = 0; await load(true); paintApp() } catch (err) { message(sheet.body, 'bad', err.message) }
+    }
+  }
+
+  async function answerAsk(b) {
+    const allow = b.dataset.allow === '1'
+    b.disabled = true
+    try {
+      const r = await api(`/api/connections/confirm/${b.dataset.ask}`, { allow })
+      hud(allow ? (r.ok === false ? r.message || 'It didn’t go through' : r.message || 'Done') : 'Denied')
+    } catch (e) { hud(e.message) }
+    await load(true)
   }
 
   /* ---------- your own connections ---------- */

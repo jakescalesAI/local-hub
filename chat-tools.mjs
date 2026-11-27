@@ -378,10 +378,10 @@ async function attachFile({ path, name } = {}) {
   return text(`Attached ${body.name}. It shows in your reply, so the user can open and save it.\n[attached:${body.id}]`)
 }
 const connectionsList = async () => {
-  const { status, body } = await hub('/api/connections/agent')
+  const { status, body } = await hub('/api/connections/agent?caller=assistant')
   return status === 200 ? text(JSON.stringify(body)) : text(body?.error || `HTTP ${status}`, true)
 }
-const connectionCall = ({ connection, action, params } = {}) => acted('/api/connections/call', { connection, action, params })
+const connectionCall = ({ connection, action, params } = {}) => acted('/api/connections/call', { caller: 'assistant', connection, action, params })
 const vaultsList = async () => {
   const { status, body } = await hub('/api/vaults/agent')
   return status === 200 ? text(JSON.stringify(body)) : text(body?.error || `HTTP ${status}`, true)
