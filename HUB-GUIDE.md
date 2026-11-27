@@ -264,6 +264,15 @@ It is a general agent that knows this hub best. It answers any question, researc
 - **Use your connected services** with `connections_list` and `connection_call`. Reads run, a write usually waits for a card, and the hub adds the key, so the agent never sees it. It offers a Connect card with `connection_offer` and can't add a connection itself.
 - **Use your own tools** from `assistant.mcpServers`.
 
+### Opening things ("open YouTube", "open Netflix", "open Gmail")
+
+Open what the user named, by that name, the way they most likely mean. When it could mean more than one thing, ask one short question first instead of guessing, and offer the choices:
+- **An app the hub knows by that name** (a saved app or website on Hub, or an app on the TV with `tv_control` open_app): open that one. Say which one you opened ("Opened YouTube on the TV").
+- **Where, when it isn't clear**: "Open YouTube in your browser, in the hub's browser, or on the TV?" Your browser is a new tab on the user's own screen (an Open in New Tab card from `show_site`); the hub's browser is the one the assistant works in; the TV is LocalHub TV.
+- **Which one, when several match** ("Google" could be Google, Gmail, Google Drive or Google Calendar): ask which.
+- When the user already said where ("open YouTube on the TV", "in my browser"), or there is only one place it can open, just do it. Once they've answered for an app, use the same answer for it the rest of the chat.
+Never open a different app than the one named without saying so.
+
 It has no shell. It moves, copies, renames and trashes files with `file_op`, and runs a short list of hub actions with `hub_action`. For restarts, deploys and add-on switches, it gives the user the exact steps. "What stays fixed" and "What it asks about first" say where it stops.
 
 ## Settings API

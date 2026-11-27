@@ -286,6 +286,7 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
 .send.stop { background: var(--label, #000); color: var(--surface, #fff); }
 /* an empty composer: the send button is a mic */
 .send.voice { background: var(--fill-2, rgba(118, 118, 128, .2)); color: var(--label, #000); }
+.dmic { margin-right: 6px; border-radius: 50%; transition: background .15s, color .15s; } .dmic:hover { background: var(--fill-2, rgba(118, 118, 128, .2)); color: var(--label, #000); } .dmic.rec { background: var(--red, #ff3b30); color: #fff; } .dmic[hidden] { display: none; }
 .send.voice:hover { background: var(--blue, #007aff); color: #fff; }
 .send.voice.rec, .send.voice.wait { background: var(--blue, #007aff); color: #fff; opacity: 1; }
 .send.voice.wait .vspin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, .35); border-top-color: #fff; animation: spin .7s linear infinite; }
@@ -549,7 +550,10 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
 .chip:active { transform: scale(.985); }
 
 /* ----- history ----- */
-.hist { position: absolute; inset: 0; z-index: 1; background: var(--bg, #f2f2f7); overflow-y: auto; overscroll-behavior-y: contain; padding: 10px 16px 16px; display: none; }
+.hist { position: fixed; z-index: 4; width: min(360px, calc(100vw - 24px)); max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior-y: contain; padding: 6px; display: none; pointer-events: auto; border-radius: 16px; background: color-mix(in srgb, var(--surface, #fff) 94%, transparent); -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px); box-shadow: 0 0 0 .5px var(--sep, rgba(60, 60, 67, .18)), 0 14px 40px rgba(0, 0, 0, .22); animation: pop .16s var(--ease, ease); }
+.hist .newc { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 10px; font: inherit; font-weight: 600; color: var(--blue, #007aff); text-align: left; }
+.hist .newc:hover { background: var(--fill, rgba(118, 118, 128, .12)); }
+.hist .list { background: transparent; }
 .hist.on { display: block; }
 .hist h4 { margin: 4px 4px 8px; font-size: 13px; font-weight: 400; color: var(--label-2, rgba(60, 60, 67, .6)); text-transform: uppercase; letter-spacing: .02em; }
 .list { background: var(--surface, #fff); border-radius: 14px; overflow: hidden; }
@@ -632,7 +636,7 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
 :host-context(html[data-tvlook]) .mi .mic { color: #fff; }
 :host-context(html[data-tvlook]) .mi:hover, :host-context(html[data-tvlook]) .mi:focus-visible { background: var(--ui-sel); color: #000; }
 :host-context(html[data-tvlook]) .mi:hover :is(.mic, .mv, .hint, .ck), :host-context(html[data-tvlook]) .mi:focus-visible :is(.mic, .mv, .hint, .ck) { color: rgba(0, 0, 0, .6); }
-:host-context(html[data-tvlook]) .hist { background: var(--chat-side-panel); }
+:host-context(html[data-tvlook]) .hist { background: var(--ui-panel); border-radius: 22px; box-shadow: var(--ui-edge), 0 24px 60px rgba(0, 0, 0, .5); -webkit-backdrop-filter: none; backdrop-filter: none; }
 :host-context(html[data-tvlook]) .att, :host-context(html[data-tvlook]) .note { background: var(--ui-fill); box-shadow: var(--ui-edge); }
 `
 
@@ -647,8 +651,8 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
     <header class="ghead chead">
       <div class="ttl"><b>${esc(AGENT)}</b><span class="ctx"></span></div>
       <button type="button" class="sb" aria-label="Stop" hidden>${IC.stop}<span>Stop</span></button>
-      <button type="button" class="ib cnew" aria-label="New chat" title="New chat">${IC.plus}</button>
-      <button type="button" class="ib chist" aria-label="Chat history" title="Chat history">${IC.history}</button>
+      <button type="button" class="ib cnew" aria-label="New chat" hidden>${IC.plus}</button>
+      <button type="button" class="ib chist" aria-label="Chats" aria-haspopup="menu" title="Chats: new chat and history">${IC.history}</button>
       <button type="button" class="ib cx" aria-label="Open the full chat" title="Full chat (Ctrl+/)">${IC.expand}</button>
       <button type="button" class="ib cc" aria-label="Close answer" title="Close">${IC.close}</button>
     </header>
@@ -660,8 +664,9 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
     <div class="rq" aria-label="Replying to"></div>
     <div class="atts" aria-label="Attached files"></div>
     <div class="pill glass">
-      <button type="button" class="ib plus bplus" aria-label="Attach, model, effort, mode, dictate, full screen" aria-haspopup="menu" aria-expanded="false" title="Attach, model, effort, mode, dictate, full screen">${IC.plus22}</button>
+      <button type="button" class="ib plus bplus" aria-label="Attach, model, effort, mode, full screen" aria-haspopup="menu" aria-expanded="false" title="Attach, model, effort, mode, full screen">${IC.plus22}</button>
       <textarea class="bta" rows="1" placeholder="Ask anything" aria-label="Message" enterkeyhint="send" autocomplete="off" autocapitalize="sentences"></textarea>
+      <button type="button" class="ib dmic bmic" aria-label="Dictate" title="Dictate into the message" hidden>${IC.mic22}</button>
       <button type="button" class="send bsend" aria-label="Send" disabled>${IC.up}</button>
       <div class="vbar" aria-hidden="true"><button type="button" class="vx" aria-label="Cancel" title="Cancel (Esc)" tabindex="-1">${IC.close}</button><canvas class="vwave"></canvas><span class="vword" role="status" hidden></span><span class="vclock">0:00</span></div>
     </div>
@@ -671,13 +676,12 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
     <section class="fp" role="dialog" aria-label="${esc(AGENT)} chat">
       <header class="ghead fhead">
         <div class="ttl"><b>${esc(AGENT)}</b><span class="ctx"></span></div>
-        <button type="button" class="ib fnew" aria-label="New chat" title="New chat">${IC.plus}</button>
-        <button type="button" class="ib fhist" aria-label="Chat history" aria-pressed="false" title="Chat history">${IC.history}</button>
+        <button type="button" class="ib fnew" aria-label="New chat" hidden>${IC.plus}</button>
+        <button type="button" class="ib fhist" aria-label="Chats" aria-haspopup="menu" aria-pressed="false" title="Chats: new chat and history">${IC.history}</button>
         <button type="button" class="ib fx" aria-label="Back to the bar" title="Back to the bar (Esc)">${IC.collapse}</button>
       </header>
       <div class="fbody">
         <div class="flog" role="log" aria-label="Conversation"></div>
-        <div class="hist" aria-label="Chat history"></div>
       </div>
       <footer class="ffoot">
         <div class="note" role="status"></div>
@@ -685,14 +689,16 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
         <div class="rq" aria-label="Replying to"></div>
         <div class="atts" aria-label="Attached files"></div>
         <div class="pill">
-          <button type="button" class="ib plus fplus" aria-label="Attach, model, effort, mode, dictate, full screen" aria-haspopup="menu" aria-expanded="false" title="Attach, model, effort, mode, dictate, full screen">${IC.plus22}</button>
+          <button type="button" class="ib plus fplus" aria-label="Attach, model, effort, mode, full screen" aria-haspopup="menu" aria-expanded="false" title="Attach, model, effort, mode, full screen">${IC.plus22}</button>
           <textarea class="fta" rows="1" placeholder="Ask anything" aria-label="Message" enterkeyhint="send" autocomplete="off" autocapitalize="sentences"></textarea>
+          <button type="button" class="ib dmic fmic" aria-label="Dictate" title="Dictate into the message" hidden>${IC.mic22}</button>
           <button type="button" class="send fsend" aria-label="Send" disabled>${IC.up}</button>
           <div class="vbar" aria-hidden="true"><button type="button" class="vx" aria-label="Cancel" title="Cancel (Esc)" tabindex="-1">${IC.close}</button><canvas class="vwave"></canvas><span class="vword" role="status" hidden></span><span class="vclock">0:00</span></div>
         </div>
       </footer>
     </section>
   </div>
+  <div class="hist" role="menu" aria-label="Chats"></div>
   <div class="menu" role="menu" aria-label="Composer options" hidden></div>
   <div class="menu fly" role="menu" hidden></div>
   <input class="pick" type="file" multiple hidden>
@@ -1279,7 +1285,7 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
   cClose.addEventListener('click', () => { S.cardOn = false; syncCard(); bta.focus({ preventScroll: true }) })
   cStop.addEventListener('click', () => stop())
   $('.cnew').addEventListener('click', () => { newChat(); S.cardOn = false; syncCard(); bta.focus({ preventScroll: true }) })
-  $('.chist').addEventListener('click', () => { setFull(true); toggleHist(true) })
+  $('.chist').addEventListener('click', e => toggleHist(null, e.currentTarget))
   // The sheen follows the pointer; its colour depends on whether the theme is dark, which only the rendered text can tell.
   shadow.querySelectorAll('.ghead').forEach(h => {
     h.addEventListener('pointerenter', () => {
@@ -1347,7 +1353,6 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
     menu.innerHTML =
       menuRow('attach', IC.clip, 'Attach files') +
       flyRow('model') + flyRow('effort') + flyRow('mode') +
-      menuRow('dictate', IC.mic, S.rec ? 'Stop dictation' : 'Dictate') +
       '<div class="msep" role="separator"></div>' +
       menuRow('full', S.full ? IC.collapse19 : IC.expand19, S.full ? 'Exit full screen' : 'Full screen')
   }
@@ -2095,6 +2100,9 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
       b.setAttribute('aria-label', halt ? 'Stop' : voice ? (V.state === 'rec' ? 'Send what you said' : V.state === 'wait' ? 'Writing down what you said' : 'Talk') : S.busy ? 'Queue this message' : 'Send')
       b.title = halt ? 'Stop' : voice ? (V.state === 'rec' ? 'Send (it also sends when you stop talking)' : V.state === 'wait' ? '' : 'Talk') : S.busy ? 'Queue: sends when this reply finishes' : ''
       b.disabled = voice ? V.state === 'wait' : !S.busy && empty
+      // Something typed: the mic moves to the left of Send, to dictate more into the message.
+      const m = b.previousElementSibling
+      if (m?.classList.contains('dmic')) { m.hidden = !(S.rec || (!empty && V.state === 'idle')); m.classList.toggle('rec', !!S.rec); m.setAttribute('aria-label', S.rec ? 'Stop dictation' : 'Dictate') }
       if (!S.rec) t.placeholder = S.mode === 'plan' ? 'Ask anything (Plan mode)' : 'Ask anything'
     }
     syncVoice()
@@ -2135,6 +2143,7 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
     // The hub already did a file or hub step, so the assistant is told what happened rather than told to go ahead.
     submit(out.ok === false ? `Allowed, but it didn’t work: ${out.message}` : out.message ? `Allowed. ${out.message}` : 'Allowed. Go ahead.')
   }
+  for (const m of shadow.querySelectorAll('.dmic')) m.addEventListener('click', () => { S.rec ? stopDictate() : startDictate(); syncSend() })
   for (const [t, pill, b] of [[bta, barPill, bsend], [fta, fPill, fsend]]) {
     t.addEventListener('input', () => { grow(t, pill); syncSend() })
     t.addEventListener('paste', e => onPaste(e, t))
@@ -2543,22 +2552,35 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
     }
   }
 
-  function toggleHist(on) {
+  // Chats: a dropdown under the button that opened it, with New chat first and the history below.
+  function toggleHist(on, anchor) {
     S.hist = on == null ? !S.hist : on
     hist.classList.toggle('on', S.hist)
     fHist.setAttribute('aria-pressed', String(S.hist))
-    if (S.hist) loadHist()
+    if (!S.hist) return
+    const a = (anchor || (S.full ? fHist : $('.chist'))).getBoundingClientRect()
+    hist.style.right = `${Math.max(12, innerWidth - a.right)}px`
+    // Opens downward from a header near the top, upward from one low on the screen.
+    if (a.top > innerHeight / 2) { hist.style.top = ''; hist.style.bottom = `${innerHeight - a.top + 8}px` } else { hist.style.bottom = ''; hist.style.top = `${a.bottom + 8}px` }
+    loadHist()
   }
-  fHist.addEventListener('click', () => toggleHist())
+  fHist.addEventListener('click', e => toggleHist(null, e.currentTarget))
+  // A click anywhere else closes it.
+  addEventListener('pointerdown', e => { if (S.hist && !e.composedPath().some(n => n === hist || n?.classList?.contains?.('chist') || n?.classList?.contains?.('fhist'))) toggleHist(false) }, true)
+  const newRow = () => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'newc'; b.innerHTML = `${IC.plus}<span>New chat</span>`
+    b.addEventListener('click', () => { toggleHist(false); newChat(); S.cardOn = false; syncCard(); (S.full ? fta : bta).focus({ preventScroll: true }) })
+    return b
+  }
 
   async function loadHist() {
-    hist.innerHTML = '<div class="none">Loading…</div>'
+    hist.replaceChildren(newRow()); hist.insertAdjacentHTML('beforeend', '<div class="none">Loading…</div>')
     let list = []
-    try { list = (await (await hubFetch(`/api/chat/sessions${isTest() ? '?test=1' : ''}`)).json()).sessions || [] } catch { hist.innerHTML = '<div class="none">Could not load your chats.</div>'; return }
+    try { list = (await (await hubFetch(`/api/chat/sessions${isTest() ? '?test=1' : ''}`)).json()).sessions || [] } catch { hist.replaceChildren(newRow()); hist.insertAdjacentHTML('beforeend', '<div class="none">Could not load your chats.</div>'); return }
     if (!S.hist) return
-    if (!list.length) { hist.innerHTML = '<div class="none">No chats yet. Ask something and it will show up here.</div>'; return }
+    if (!list.length) { hist.replaceChildren(newRow()); hist.insertAdjacentHTML('beforeend', '<div class="none">No chats yet. Ask something and it will show up here.</div>'); return }
     list.sort((a, b) => (b.updated || 0) - (a.updated || 0))
-    hist.replaceChildren()
+    hist.replaceChildren(newRow())
     const h = document.createElement('h4'); h.textContent = 'Recent chats'
     const box = document.createElement('div'); box.className = 'list'
     for (const s of list) box.append(histRow(s, box))

@@ -55,14 +55,15 @@ ${R} .hc-panel.sty { top: 0; right: 0; bottom: 0; width: 480px; border-radius: 3
 .sty-fonts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } .sty-fonts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; height: 94px; border: 0; border-radius: 20px; background: rgba(255, 255, 255, .07); color: rgba(255, 255, 255, .64); font: 600 13px var(--font); } .sty-fonts b { font-size: 30px; line-height: 1; font-weight: 650; color: #fff; } .sty-fonts button:hover { background: rgba(255, 255, 255, .12); } .sty-fonts button.on { background: #f2f2f5; color: rgba(0, 0, 0, .6); } .sty-fonts button.on b { color: #000; }
 .sty-mats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } .sty-mats button { padding: 0; border: 0; background: none; color: rgba(255, 255, 255, .64); font: 600 13.5px var(--font); } .sty-mats i { display: grid; place-items: center; height: 84px; margin-bottom: 8px; border-radius: 20px; background: var(--sty-wall, linear-gradient(140deg, #3a7bd5, #6a3fb5)) center / cover; overflow: hidden; } .sty-mats i::before { content: ""; width: 62%; height: 56%; border-radius: 13px; background: #1d1e23; } .sty-mats [data-v="glass"] i::before { background: rgba(29, 30, 35, .5); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); } .sty-mats [data-v="outline"] i::before { background: rgba(0, 0, 0, .15); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .8); } .sty-mats .on { color: #fff; } .sty-mats .on i { box-shadow: 0 0 0 3px #fff; }
 .sty .sty-card { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding: 8px 20px; border-radius: 22px; background: rgba(255, 255, 255, .06); } .sty .hc-line { min-height: 54px; padding: 6px 0 !important; border: 0 !important; font-size: 15.5px; font-weight: 600; } .sty .hc-line .seg { width: 252px; flex: none; } .sty .hc-range { flex: none; width: 200px; } .sty .sty-foot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .sty .sty-foot .hc-btn { margin: 0 !important; height: 46px; border-radius: 23px; font-size: 14.5px; }
-${R} #tvrail img { width: 44px; height: 44px; border-radius: 12px; }
+${R} #tvrail img { width: 44px; height: 44px; border-radius: 12px; } ${R} #tvrail button.logo { width: 56px; height: 62px; border-radius: 16px; } ${R} #tvrail button.logo:hover { background: none; transform: scale(1.04); } ${R} #tvrail button.logo { transition: transform .2s var(--ease, ease); } ${R} #tvrail button.logo::after { bottom: 0; }
 ${R} #tvrail .mid { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
 ${R} #tvrail button { position: relative; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: rgba(255, 255, 255, .72); transition: background .15s, color .15s; }
 ${R} #tvrail svg { width: 27px; height: 27px; }
 ${R} #tvrail button:hover { background: var(--ui-fill); color: #fff; }
 ${R} #tvrail button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 ${R} #tvrail button.on { color: #fff; }
-${R} #tvrail button.on::after { content: ""; position: absolute; bottom: 3px; width: 26px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .5); }
+${R} #tvrail button::after { content: ""; position: absolute; bottom: 3px; width: 26px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .5); opacity: 0; transform: scaleX(.2); transition: opacity .22s ease, transform .28s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
+${R} #tvrail button.on::after { opacity: 1; transform: none; }
 ${R} #tvrail button span { display: none; }
 #tvback2 { display: none; } ${R} #tvback2 { display: block; position: fixed; z-index: 11; left: 0; top: 0; bottom: 0; width: calc(var(--tvrail) + 40px); background: var(--chat-bg); opacity: 0; pointer-events: none; } ${R}[data-cover] #tvback2 { opacity: 1; }
 ${R}[data-cover]:not(:has(#tvpanel.on)) { overflow: hidden !important; scrollbar-width: none; }
@@ -2570,8 +2571,6 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   // The sidebar follows the tab bar, which stays the one list of tabs (it's hidden, its buttons still work).
   const behind = Object.assign(document.createElement('div'), { id: 'tvback2' })
   document.body.append(behind)
-  // On the TV (inside LocalHub TV's own app) the rail keeps Browser and Assistant: there is no bar to type in.
-  const ON_TV = (() => { try { return window.parent !== window && !!window.parent.haven } catch { return false } })()
   function paintRail() {
     paintNav()
     document.documentElement.toggleAttribute('data-cover', set.classList.contains('on') || mirror.classList.contains('on') || phone.classList.contains('on') || sync.classList.contains('on') || !!window.HubChat?.isOpen?.())
@@ -2582,16 +2581,33 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     // TV and Phone are part of Devices: its item stays lit while either panel is open.
     const inDevices = b => b.dataset.env === 'devices' && (mirror.classList.contains('on') || phone.classList.contains('on'))
     const tabItem = b => item(`tab:${b.dataset.env}`, TAB_IC[b.dataset.env] || 'tab', name(b), !chat && !set.classList.contains('on') && (inDevices(b) || (isOn(b) && !mirror.classList.contains('on') && !phone.classList.contains('on') && !sync.classList.contains('on') && !window.HubBrowser?.isOpen?.())))
-    // Vaults are opened from Settings; on a computer the Assistant is the bar at the bottom, so neither has a rail item.
+    // Vaults are opened from Settings, so they have no rail item.
     const at = k => tabs.find(b => b.dataset.env === k), rest = tabs.filter(b => !['home', 'drives', 'vaults'].includes(b.dataset.env))
-    const html = `<img src="${hubIcon}" alt=""><div class="mid">`
-      + (at('home') ? tabItem(at('home')) : '')
-      + (ON_TV ? (window.HubBrowser ? item('browser', 'globe', 'Browser', sync.classList.contains('on') || !!window.HubBrowser.isOpen?.()) : '') + item('assistant', 'mic', 'Assistant', chat && !set.classList.contains('on')) : '')
-      + (at('devices') ? '' : item('phone', 'phone', 'Phone', phone.classList.contains('on')) + item('tv', 'tv', 'TV', mirror.classList.contains('on')))
-      + (at('drives') ? tabItem(at('drives')) : '') + rest.map(tabItem).join('')
+    // Hub is the logo, top left, on its own (underlined while it's open). Then Home, Files, Devices, Browser and
+    // Assistant; Sidebar and Settings at the bottom. The same on this computer and on the TV.
+    const hubB = at('home'), hubOn = !!hubB && tabItem(hubB).includes('class="on"')
+    const html = (hubB ? `<button type="button" data-rail="tab:home" class="logo${hubOn ? ' on' : ''}" aria-label="${esc(name(hubB))}"${hubOn ? ' aria-current="page"' : ''}><img src="${hubIcon}" alt=""></button>` : `<img src="${hubIcon}" alt="">`) + '<div class="mid">'
+      + (at('house') ? tabItem(at('house')) : '')
+      + (at('drives') ? tabItem(at('drives')) : '')
+      + (at('devices') ? tabItem(at('devices')) : item('phone', 'phone', 'Phone', phone.classList.contains('on')) + item('tv', 'tv', 'TV', mirror.classList.contains('on')))
+      + (window.HubBrowser ? item('browser', 'globe', 'Browser', sync.classList.contains('on') || !!window.HubBrowser.isOpen?.()) : '') + item('assistant', 'mic', 'Assistant', chat && !set.classList.contains('on'))
+      + rest.filter(b => !['house', 'devices'].includes(b.dataset.env)).map(tabItem).join('')
       + '</div>' + item('overlay', panel.classList.contains('on') ? 'sideclose' : 'sideopen', panel.classList.contains('on') ? 'Close sidebar' : 'Sidebar', false) + item('settings', 'gear', 'Settings', set.classList.contains('on'))
     if (rail._html === html) return
     rail._html = html
+    // Same buttons as before: only what's lit changes, so the underline slides in and out instead of jumping.
+    const next = document.createElement('div'); next.innerHTML = html
+    const keys = el => [...el.querySelectorAll('[data-rail]')].map(b => b.dataset.rail).join('|')
+    if (rail.childElementCount && keys(next) === keys(rail)) {
+      const now = [...rail.querySelectorAll('[data-rail]')]
+      next.querySelectorAll('[data-rail]').forEach((b, i) => {
+        const o = now[i]
+        o.className = b.className
+        for (const a of ['aria-label', 'aria-current']) b.hasAttribute(a) ? o.setAttribute(a, b.getAttribute(a)) : o.removeAttribute(a)
+        if (o.innerHTML !== b.innerHTML) o.innerHTML = b.innerHTML
+      })
+      return
+    }
     rail.innerHTML = html
   }
   const goHome = then => {
@@ -2616,6 +2632,9 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     if (key !== 'tv' && !(key === 'phone' && phone.classList.contains('on'))) closeMirror()
     if (key !== 'assistant') window.HubChat?.close()
     if (key !== 'browser') { window.HubBrowser?.close?.(); closeSync() }
+    // Browser and Assistant toggle: pressing the lit one again closes it.
+    if (key === 'browser' && (sync.classList.contains('on') || window.HubBrowser?.isOpen?.())) { closeSync(); window.HubBrowser?.close?.(); paintRail(); return setTimeout(paintRail, 60) }
+    if (key === 'assistant' && window.HubChat?.isOpen?.()) { window.HubChat.close(); paintRail(); return setTimeout(paintRail, 60) }
     if (key === 'browser') openSync()
     else if (key.startsWith('tab:')) {
       seg.querySelector(`[data-env="${CSS.escape(key.slice(4))}"]`)?.click()
