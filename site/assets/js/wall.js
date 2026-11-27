@@ -11,7 +11,9 @@
   var SCREENS = ["hub", "home-3d", "assistant", "browser", "smart-things", "hub-apps", "files", "devices", "hub-sidebar", "home-above"]
   var SLICES = 16
   var CAMERA = 2.4 // camera distance, as a multiple of the cylinder's radius (further back: less stretch at the edges)
-  var MAX_WIDTH = 64 // a tile is never wider than this share of the row, so a phone still shows its neighbours
+  var MAX_WIDTH = 64 // a tile is never wider than this share of the row, so its neighbours still show
+  var PHONE_WIDTH = 80 // the same on a phone, where a screen needs most of the width to be readable
+  function maxWidth(width) { return width < 640 ? PHONE_WIDTH : MAX_WIDTH }
   var ASPECT = 1.6
   var TILE = 76 // tile height, % of the row's height
   var GAP = 6 // % of a tile's height
@@ -30,7 +32,7 @@
   // Lays the loop on the cylinder: `unit` is the arc one tile-height spans, `limit` how far round a tile goes before
   // it is wholly off-screen, `sweep` where the loop's ends sit. A tile only ever wraps out of sight.
   function measure(width, height) {
-    var h = Math.min((TILE / 100) * height, ((MAX_WIDTH / 100) * width) / ASPECT)
+    var h = Math.min((TILE / 100) * height, ((maxWidth(width) / 100) * width) / ASPECT)
     var unit = deg(h / (width * arc()))
     var pitch = (ASPECT + GAP / 100) * unit
     var limit = deg(BEND) + (ASPECT * unit) / 2
@@ -48,7 +50,6 @@
     var current = ""
     stage.className = "wall-stage"
     stage.setAttribute("aria-hidden", "true")
-    stage.style.setProperty("--h", "min(" + TILE + "cqh, " + round(MAX_WIDTH / ASPECT) + "cqw)")
     stage.style.setProperty("--a", ASPECT)
     stage.style.setProperty("--share", ASPECT / SLICES)
     stage.style.perspective = round(100 * arc() * CAMERA) + "cqw"
@@ -64,6 +65,7 @@
       var box = band.getBoundingClientRect()
       if (!box.width || !box.height) return
       var m = measure(box.width, box.height)
+      stage.style.setProperty("--h", "min(" + TILE + "cqh, " + round(maxWidth(box.width) / ASPECT) + "cqw)")
       var key = m.columns + "/" + m.sweep + "/" + m.unit
       if (key === current) return
       current = key

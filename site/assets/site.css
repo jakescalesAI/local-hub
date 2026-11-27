@@ -154,7 +154,10 @@ ul { list-style: none; }
 .wall { margin-top: clamp(84px, 11vw, 136px); }
 .wall-title { margin-bottom: clamp(4px, 1vw, 12px); font-size: clamp(28px, 4.4vw, 46px); letter-spacing: -0.035em; text-align: center; text-wrap: balance; }
 .wall-band { --fade: linear-gradient(90deg, transparent, rgba(0,0,0,.25) 5%, rgba(0,0,0,.75) 11%, #000 18%, #000 82%, rgba(0,0,0,.75) 89%, rgba(0,0,0,.25) 95%, transparent); position: relative; overflow: hidden; height: clamp(240px, 30vw, 470px); container-type: size; -webkit-mask-image: var(--fade); mask-image: var(--fade); }
-.wall-band::before { content: ""; position: absolute; inset: 0; background: url("shots/wall/still.webp") center / auto 100% no-repeat; }
+.wall-band::before { content: ""; position: absolute; inset: 0; background: url("shots/wall/still.webp?v=dev11") center / auto 100% no-repeat; }
+/* With motion the still never shows: it was taken at one screen size and never lined up with the moving row, so the
+   row jumped when it took over. The row simply fades in once its screens have loaded. */
+.motion .wall-band::before { display: none; }
 /* Goes once the live row has faded in over it, so the two never sit on top of each other. */
 /* The still goes before the moving row comes in: the two never show at once (they don't line up, so a cross-fade
    showed every screen twice). */
@@ -353,3 +356,12 @@ body:has(.soon) main { display: flex; flex-direction: column; height: 100svh; }
 .soon-wall { flex: 1 1 0; min-height: 0; display: flex; align-items: center; margin-bottom: clamp(12px, 3vh, 36px); }
 .soon-wall .wall-band { width: 100%; height: min(100%, 60vw); }
 .soon-note { margin: clamp(8px, 2vh, 18px) auto 0; text-align: center; font-size: 14px; letter-spacing: -0.006em; color: var(--label-2); }
+
+/* Phones: a bigger title, the words lower down, and a taller row of screens big enough to read. */
+@media (max-width: 640px) {
+  .soon .hero-body { --gap: clamp(40px, 9vh, 96px); }
+  .soon .wordmark { font-size: min(16vw, 13vh); }
+  .soon .lede { font-size: clamp(17px, 4.6vw, 20px); max-width: 30ch; margin-inline: auto; }
+  .soon-wall { margin-bottom: clamp(28px, 8vh, 90px); }
+  .soon-wall .wall-band { height: min(100%, 96vw); }
+}
