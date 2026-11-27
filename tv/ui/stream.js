@@ -75,7 +75,7 @@ function build() {
   if (el) return el;
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = "./stream.css?v=4";
+  css.href = "./stream.css?v=5";
   document.head.append(css);
   el = document.createElement("section");
   el.className = "player";
@@ -91,7 +91,7 @@ function build() {
       <button type="button" data-act="forward" aria-label="Forward">${IC.forward}</button>
       <button type="button" data-act="reload" aria-label="Reload">${IC.reload}</button>
       <div class="player-tabs l"></div>
-      <div class="player-addr" data-act="address" role="button"><span class="ic">${IC.globe}</span><span class="host"></span><span class="title"></span><i class="load"></i></div>
+      <div class="player-addr" data-act="address" role="button"><span class="ic">${IC.globe}</span><span class="host"></span><span class="title"></span><i class="load"></i><input class="addr-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Search or type an address" hidden></div>
       <div class="player-tabs r"></div>
       <button type="button" data-act="newtab" aria-label="New tab">${IC.plus}</button>
       <button type="button" data-act="home" aria-label="Back to the TV">${IC.home}</button>
@@ -271,9 +271,10 @@ async function click() {
   const c = $(".player-cursor", el);
   c.classList.add("press");
   setTimeout(() => c.classList.remove("press"), 160);
+  await flushText();
   const r = await send([{ type: "click", x: P.cx, y: P.cy }]);
   P.focus = r.focus || null;
-  if (P.focus && !el.classList.contains("mouse")) startTyping("page");
+  if (P.focus && !el.classList.contains("mouse") && !DESK()) startTyping("page");
 }
 function paintCursor() {
   const c = el && $(".player-cursor", el);
@@ -424,9 +425,33 @@ function paintBar() {
   $(".player-bar [data-act=forward]", el).classList.toggle("off", !P.state.canForward);
   if (P.mode !== "bar") showBar(1500);
 }
+// On a computer (not the TV app) there is a real keyboard: the address is edited where it is, and keys go straight to
+// the page, with no typing sheet over it (Jake, 11-27-2026: "The search shouldn't open a pop up").
+const DESK = () => !H_?.NATIVE;
+function editAddress(first = "") {
+  const box = $(".player-addr", el), input = $(".addr-in", el);
+  box.classList.add("edit");
+  input.hidden = false;
+  input.value = first || (P.state.url && !P.state.url.startsWith("about:") ? P.state.url : "");
+  input.focus();
+  if (!first) input.select();
+}
+function endAddress(go) {
+  const box = $(".player-addr", el), input = $(".addr-in", el);
+  if (!box.classList.contains("edit")) return;
+  const text = input.value.trim();
+  box.classList.remove("edit");
+  input.hidden = true;
+  input.blur();
+  if (go && text) { P.mode = "cursor"; paintBar(); nav({ act: "go", url: text }); }
+}
+// Letters typed on the page go in small batches, so a fast typist isn't one request per key.
+let typed = "", typedTimer = 0;
+function typeText(t) { typed += t; clearTimeout(typedTimer); typedTimer = setTimeout(flushText, 40); }
+function flushText() { clearTimeout(typedTimer); if (!typed) return Promise.resolve(); const text = typed; typed = ""; return send([{ type: "text", text }]); }
 function barAct(act) {
   if (act === "back") return goBack();
-  if (act === "address") return startTyping("address");
+  if (act === "address") return DESK() ? editAddress() : startTyping("address");
   if (act === "reload" || act === "forward" || act === "newtab") return nav({ act });
   if (act.startsWith("tab:")) return tabAct(act.slice(4));
   if (act === "home") return close();
@@ -510,6 +535,25 @@ const KEYNAME = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDo
 document.addEventListener("keydown", (e) => {
   if (!P.open) return;
   if (P.typing && e.target === $(".player-type input", el)) return; // the sheet's own handler
+  const addr = el && $(".addr-in", el);
+  if (addr && e.target === addr) {                                // the address, edited in place
+    if (e.key === "Enter") { e.preventDefault(); endAddress(true); } else if (e.key === "Escape") { e.preventDefault(); endAddress(false); }
+    return;
+  }
+  if (DESK() && !P.typing) {
+    // A real keyboard: every key goes to the page as it is, letters as text, the rest as keys.
+    if ((e.ctrlKey || e.metaKey) && /^[lL]$/.test(e.key)) { e.preventDefault(); return editAddress(); }
+    if ((e.ctrlKey || e.metaKey) && /^[vV]$/.test(e.key)) { e.preventDefault(); navigator.clipboard?.readText?.().then(t => t && typeText(t), () => {}); return; }
+    if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); return goBack(); }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;              // the computer's own shortcuts
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key.length === 1) return typeText(e.key);
+    if (["Enter", "Backspace", "Delete", "Tab", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) {
+      return flushText().then(() => send([{ type: "key", key: e.key, modifiers: e.shiftKey ? 8 : 0 }]));
+    }
+    return;
+  }
   e.preventDefault();
   e.stopImmediatePropagation();
   if (e.altKey && e.key === "ArrowLeft") return goBack();

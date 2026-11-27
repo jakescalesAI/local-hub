@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="./theme.css?v=1">
 <link rel="stylesheet" href="./styles.css?v=82">
 <style>
+/* On a computer: no "Back to the TV" button (it's the TV's way out), and the page fills the panel edge to edge. */
+.player .player-bar [data-act=home] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff; }
 #stage { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1196px; transform-origin: 0 0; overflow: hidden; background: #000; }
 #msg { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 12px 22px; border-radius: 99px; background: #1c1d22; font: 600 15px Inter, system-ui, sans-serif; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 9; } #msg.on { opacity: 1; }
@@ -19,7 +21,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 <div id="stage"></div><div id="msg" role="status"></div>
 <script type="module">
 // The browser this computer runs, on any paired device: the same tabs, live, as on the TV (stream.mjs). Mouse, touch and keyboard.
-import * as Stream from "./stream.js?v=8";
+import * as Stream from "./stream.js?v=9";
 const stage = document.getElementById("stage"), msg = document.getElementById("msg"), q = new URLSearchParams(location.search);
 function fit() { const small = innerWidth <= 700, k = small ? innerWidth / 1920 : Math.min(innerWidth / 1920, innerHeight / 1196); stage.style.top = small ? "0" : "50%"; stage.style.transform = `scale(${k}) translate(-50%, ${small ? 0 : -50}%)`; }
 addEventListener("resize", fit);
