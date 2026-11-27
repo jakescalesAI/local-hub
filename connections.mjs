@@ -25,6 +25,8 @@
 //        Searches the tools of connected services by words. With caller, only what that app may use.
 //        → { tools: [{ connection, connectionName, action, label, write, asks, params }] }
 //          params is the MCP tool's input schema, or { path, query, body } names for a REST action.
+//   Every gateway request carries the header x-hub-via: hub-gateway. With it, a caller that's missing or isn't
+//   claude, chatgpt or openbot is refused (403) on both, so the gateway can never act as the hub's own page.
 //   POST /api/connections/call   { caller, connection, action, params }
 //        caller is one of assistant (the Hub Assistant), claude, chatgpt, openbot. Left out, it's the hub's own pages.
 //        403 { ok: false, error } when that app isn't allowed that connection (or reading/changing it is off).
@@ -1437,6 +1439,10 @@ export function create({ here, run, stateFile: stateAt, activityFile } = {}) {
 
   const page = (title, line) => `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font:16px system-ui;margin:0;display:grid;place-items:center;height:100vh;text-align:center"><div><h2>${title}</h2><p>${line}</p></div>`
 
+  // The gateway marks every request it sends with x-hub-via: hub-gateway.
+  const viaGateway = req => String(req.headers['x-hub-via'] || '').toLowerCase() === 'hub-gateway'
+  const GATEWAY_NAMELESS = `A request through the gateway has to name its app: caller is one of ${GATEWAY_CALLERS.join(', ')}.`
+
   return async function route(url, req, res, { send: reply, readBody }) {
     const p = url.pathname
     if (p !== '/api/connections' && !p.startsWith('/api/connections/')) return false
@@ -1459,6 +1465,7 @@ export function create({ here, run, stateFile: stateAt, activityFile } = {}) {
     if (p === '/api/connections/tools' && req.method === 'GET') {
       if (!isLocal(req)) return out({ ok: false, error: 'Tool search only answers on this computer.' }, 403)
       const c = url.searchParams.get('caller') || ''
+      if (viaGateway(req) && !GATEWAY_CALLERS.includes(c)) return out({ ok: false, error: GATEWAY_NAMELESS }, 403)
       if (c && !CALLERS[c]) return out({ ok: false, error: `${clean(c, 40)} isn’t an app Connections knows.` }, 403)
       return out({ tools: searchTools(toolEntries(c || null), url.searchParams.get('q') || '', url.searchParams.get('limit') || 20) })
     }
@@ -1505,6 +1512,11 @@ export function create({ here, run, stateFile: stateAt, activityFile } = {}) {
       try {
         const given = await readBody(req)
         const caller = given?.caller ? clean(given.caller, 40) : 'hub'
+        // The gateway always names its app. Without one, the call would count as the hub's own page, so it's refused.
+        if (viaGateway(req) && !GATEWAY_CALLERS.includes(caller)) {
+          record({ caller: caller === 'hub' ? 'gateway' : caller, connection: clean(given?.connection, 48), action: clean(given?.action, 80), result: 'refused', reason: 'gateway without its app' })
+          throw fail(GATEWAY_NAMELESS, 403)
+        }
         // An app named as the caller only ever comes from this computer: the gateway, or the assistant's own tools.
         if (caller !== 'hub' && !isLocal(req)) {
           record({ caller, connection: clean(given?.connection, 48), action: clean(given?.action, 80), result: 'refused', reason: 'not from this computer' })

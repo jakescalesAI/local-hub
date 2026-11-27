@@ -37,9 +37,9 @@ function fakeMcp() {
 // The hub's route with a request from this computer, or from another device on the network.
 function harness(dir) {
   const route = create({ here: dir, stateFile: path.join(dir, 'connections.json'), activityFile: path.join(dir, 'activity.log') })
-  const ask = async (method, p, body, { local = true } = {}) => {
+  const ask = async (method, p, body, { local = true, headers = {} } = {}) => {
     const url = new URL(`http://127.0.0.1:3100${p}`)
-    const req = { method, url: p, headers: { host: local ? '127.0.0.1:3100' : 'hub.example:3100' }, socket: { remoteAddress: local ? '127.0.0.1' : '192.168.1.50' } }
+    const req = { method, url: p, headers: { host: local ? '127.0.0.1:3100' : 'hub.example:3100', ...headers }, socket: { remoteAddress: local ? '127.0.0.1' : '192.168.1.50' } }
     let status = 0, out = null
     const res = { setHeader() {}, writeHead() {}, end() {} }
     await route(url, req, res, { send: (_, s, b) => { status = s; out = b }, readBody: async () => body || {} })
@@ -203,6 +203,33 @@ test('the gateway’s doors only open on this computer, and unknown apps are ref
     assert.deepEqual((await ask('GET', '/api/connections/tools?caller=assistant')).body.tools.map(t => t.action), ['send_invoice'])
     assert.equal((await ask('POST', '/api/connections/call', { caller: 'assistant', connection: id, action: 'list_invoices' })).status, 403)
     assert.equal(readActivity(log, 1)[0].reason, 'reading off')
+  } finally { fake.server.close() }
+})
+
+test('through the gateway, a request has to name one of its apps: never the hub’s own page, never the Hub Assistant', async () => {
+  const fake = await fakeMcp(), dir = tmp()
+  try {
+    const id = seed(dir, fake.url)
+    const { ask, log } = harness(dir)
+    const gw = { headers: { 'x-hub-via': 'hub-gateway' } }
+    // No caller: refused on both doors, though the same call from the hub's own page goes through.
+    assert.equal((await ask('GET', '/api/connections/tools?q=invoice', null, gw)).status, 403)
+    let r = await ask('POST', '/api/connections/call', { connection: id, action: 'list_invoices' }, gw)
+    assert.equal(r.status, 403)
+    assert.match(r.body.error, /has to name its app/)
+    // An app that isn't one of the gateway's, even one Connections knows.
+    assert.equal((await ask('GET', '/api/connections/tools?caller=assistant', null, gw)).status, 403)
+    assert.equal((await ask('POST', '/api/connections/call', { caller: 'assistant', connection: id, action: 'list_invoices' }, gw)).status, 403)
+    assert.equal((await ask('POST', '/api/connections/call', { caller: 'mallory', connection: id, action: 'list_invoices' }, gw)).status, 403)
+    assert.equal(fake.calls.length, 0)
+    assert.deepEqual(readActivity(log).map(l => `${l.caller} ${l.reason}`), ['mallory gateway without its app', 'assistant gateway without its app', 'gateway gateway without its app'])
+    // Named and allowed, it goes through.
+    await ask('POST', '/api/connections/access', { caller: 'openbot', connection: id, allow: true })
+    assert.equal((await ask('GET', '/api/connections/tools?q=invoice&caller=openbot', null, gw)).body.tools.length, 2)
+    assert.equal((await ask('POST', '/api/connections/call', { caller: 'openbot', connection: id, action: 'list_invoices' }, gw)).status, 200)
+    assert.equal(fake.calls.length, 1)
+    // Without the header, the hub's own page still has its rights.
+    assert.equal((await ask('POST', '/api/connections/call', { connection: id, action: 'list_invoices' })).status, 200)
   } finally { fake.server.close() }
 })
 
