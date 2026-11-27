@@ -790,7 +790,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     if (el.closest('#tvmirror')) return ['Your TV', [it_('TV remote', 'remote', () => openTool('remote', mirror)), it_(SB?.powerText(pw) || 'Turn On', 'power', () => press('power')), ...(pw.on ? [it_('Put the TV to sleep', 'power', () => press('tvsleep'))] : []), '-', it_('Close', 'x', closeMirror)]]
     if (el.closest('#tvphone')) return ['Phone', [it_('Connect a phone', 'plus', () => phone.querySelector('[data-ph="add"]')?.click()), it_('Edit its widgets', 'edit', () => phone.querySelector('[data-ph="widgets"]')?.click()), '-', it_('Close', 'x', closePhone)]]
     // Around Home's things: Home.
-    if (document.querySelector('.hw-root') && (el === document.body || el === document.documentElement || el.closest('.page, #tvtop')) && !el.closest('button, [role="button"]')) return ['Home', general()]
+    if (document.querySelector('.hw-root') && (el === document.body || el === document.documentElement || el.matches('.page, #tvtop, .hw-root, .hw-grid, main'))) return ['Home', general()]
     if (el.closest('#wggal, #wepop, .menu, .scrim')) return ['', [it_('Close', 'x', () => { gal.classList.remove('on'); pop.classList.remove('on'); closeMenu() })]]
     return null
   }
@@ -810,6 +810,11 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   // Last: nothing had one.
   addEventListener('contextmenu', e => {
     if (e.defaultPrevented || !(e.target instanceof Element) || typeof showMenu !== 'function' || e.target.closest('iframe')) return
+    // Only a button, or empty space around the page, gets LocalHub's menu. Text, links, pictures, fields and anything
+    // selected keep the browser's own (copy, open in a new tab, spell check…).
+    const t = e.target, bg = t === document.body || t === document.documentElement || t.matches('main, .page, #tvtop, #tvback2, .hw-root, .hw-grid')
+    if (String(getSelection?.() || '').trim() || t.closest('input, textarea, select, [contenteditable], a[href], img, video')) return
+    if (!bg && !t.closest('button, [role="button"]')) return
     e.preventDefault()
     const b = e.target.closest('button, [role="button"]'), name = b && (b.getAttribute('aria-label') || b.title || b.textContent || '').trim().slice(0, 40)
     showMenu(e.clientX, e.clientY, name || (document.getElementById('tvset')?.classList.contains('on') ? 'Settings' : 'LocalHub'), [...(b && name ? [it_('Press', 'open', () => b.click()), '-'] : []), ...general()])
@@ -2160,7 +2165,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
       + g('TV') + row('TV power', DV.power?.known === false ? DV.power.error : 'Works while it’s asleep too', DV.power?.known ? (DV.power.on ? 'On' : 'Off') : DV.power ? 'Not answering' : '…', DV.power?.known ? 'tvpower' : '', DV.power?.on) + row('Remotes and controllers', 'What each button does', KEYS.on ? 'In every app' : '', 'remotepage') + row('Set up a TV', 'Put LocalHub TV on a television and pair it', '', 'tvsetup')
       + g('Controllers on this computer') + (pads.length ? pads.map(x => row(x.id.replace(/\s*\(.*$/, ''), 'A opens, B goes back, X Sidebar, Y Assistant, Start Settings', 'Connected', '', true)).join('') : row('No controller yet', 'Plug one in, or pair it over Bluetooth, then press any button on it'))
       + row('Bluetooth', 'Pair a controller, keyboard or headphones with this computer', 'Open', 'os:bluetooth') + row('Wi-Fi and network', 'This computer’s own settings', 'Open', 'os:network') + row('Sound', 'Where this computer plays, and its microphone', 'Open', 'os:sound')
-      + g('Accounts') + row(DV.engine || 'Claude', 'What the assistant runs on', DV.assistant ?? DV.claude, '', /^Signed in/.test(DV.assistant ?? DV.claude)) + row('Services', 'What the assistant can use', DV.services, 'connections') + row('Music platforms', 'What the music widget plays', MU?.spotify?.connected ? 'Spotify' : 'This PC', 'musicpage')
+      + g('Accounts') + row(DV.engine || 'Claude', 'What the assistant runs on', DV.assistant ?? DV.claude, '', /^Signed in/.test(DV.assistant ?? DV.claude)) + row('Services', 'What the assistant can use', DV.services, 'connections') + row('Password vaults', '1Password and Bitwarden', '', 'vaultspage') + row('Music platforms', 'What the music widget plays', MU?.spotify?.connected ? 'Spotify' : 'This PC', 'musicpage')
   }
   async function onDevice(id) {
     const [k, v] = [id.split(':')[0], id.slice(id.indexOf(':') + 1)]
@@ -2448,6 +2453,8 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     else if (id === 'tabs') H()?.openTabs()
     else if (id === 'style') H()?.openStyle()
     else if (id === 'connections') window.HUB_CONNECTIONS?.()
+    // Password vaults live in Settings, not on the rail: their page opens over Home.
+    else if (id === 'vaultspage') { closeSettings(); seg.querySelector('[data-env="vaults"]')?.click(); setTimeout(paintRail, 60) }
     else if (id === 'tvsetup') { location.hash = ''; location.hash = '#tv-setup' }
     else if (id === 'setup') window.open('https://trylocalhub.com/setup', '_blank', 'noopener')
   }
@@ -2563,6 +2570,8 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   // The sidebar follows the tab bar, which stays the one list of tabs (it's hidden, its buttons still work).
   const behind = Object.assign(document.createElement('div'), { id: 'tvback2' })
   document.body.append(behind)
+  // On the TV (inside LocalHub TV's own app) the rail keeps Browser and Assistant: there is no bar to type in.
+  const ON_TV = (() => { try { return window.parent !== window && !!window.parent.haven } catch { return false } })()
   function paintRail() {
     paintNav()
     document.documentElement.toggleAttribute('data-cover', set.classList.contains('on') || mirror.classList.contains('on') || phone.classList.contains('on') || sync.classList.contains('on') || !!window.HubChat?.isOpen?.())
@@ -2573,10 +2582,11 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     // TV and Phone are part of Devices: its item stays lit while either panel is open.
     const inDevices = b => b.dataset.env === 'devices' && (mirror.classList.contains('on') || phone.classList.contains('on'))
     const tabItem = b => item(`tab:${b.dataset.env}`, TAB_IC[b.dataset.env] || 'tab', name(b), !chat && !set.classList.contains('on') && (inDevices(b) || (isOn(b) && !mirror.classList.contains('on') && !phone.classList.contains('on') && !sync.classList.contains('on') && !window.HubBrowser?.isOpen?.())))
-    const at = k => tabs.find(b => b.dataset.env === k), rest = tabs.filter(b => !['home', 'drives'].includes(b.dataset.env))
+    // Vaults are opened from Settings; on a computer the Assistant is the bar at the bottom, so neither has a rail item.
+    const at = k => tabs.find(b => b.dataset.env === k), rest = tabs.filter(b => !['home', 'drives', 'vaults'].includes(b.dataset.env))
     const html = `<img src="${hubIcon}" alt=""><div class="mid">`
       + (at('home') ? tabItem(at('home')) : '')
-      + (window.HubBrowser ? item('browser', 'globe', 'Browser', sync.classList.contains('on') || !!window.HubBrowser.isOpen?.()) : '') + item('assistant', 'mic', 'Assistant', chat && !set.classList.contains('on'))
+      + (ON_TV ? (window.HubBrowser ? item('browser', 'globe', 'Browser', sync.classList.contains('on') || !!window.HubBrowser.isOpen?.()) : '') + item('assistant', 'mic', 'Assistant', chat && !set.classList.contains('on')) : '')
       + (at('devices') ? '' : item('phone', 'phone', 'Phone', phone.classList.contains('on')) + item('tv', 'tv', 'TV', mirror.classList.contains('on')))
       + (at('drives') ? tabItem(at('drives')) : '') + rest.map(tabItem).join('')
       + '</div>' + item('overlay', panel.classList.contains('on') ? 'sideclose' : 'sideopen', panel.classList.contains('on') ? 'Close sidebar' : 'Sidebar', false) + item('settings', 'gear', 'Settings', set.classList.contains('on'))

@@ -128,3 +128,13 @@ html[data-look="outline"] .wg-i:not(.bare) { background: rgba(0, 0, 0, .18); box
 html[data-shadow="none"] .wg-i:not(:focus-visible):not(.sel) { box-shadow: none; } html[data-shadow="deep"] .wg-i:not(:focus-visible):not(.sel) { box-shadow: var(--ui-edge), 0 1.2em 3em rgba(0, 0, 0, .5); } html[data-effect="glow"] .wg-i:not(:focus-visible):not(.sel) { box-shadow: inset 0 0 0 .1em color-mix(in srgb, var(--blue) 55%, transparent), 0 .6em 3em -.6em color-mix(in srgb, var(--blue) 70%, transparent); }
 
 .wg .z-s .mp .mp-row { opacity: 0; pointer-events: none; transition: opacity .18s; } .wg .z-s:is(:hover, :focus-within, .sel) .mp .mp-row { opacity: 1; pointer-events: auto; } @media (hover: none) { .wg .z-s .mp .mp-row { display: none; } }
+/* Weather placed narrower than its size: the description goes under the temperature instead of being cut to "D…",
+   and the week keeps inside the card's padding. */
+.wg > .wg-i.w-weather.z-xl { container-type: inline-size; }
+@container (max-width: 460px) {
+  .wtwo { gap: 1.8em; }
+  .wnow { flex-wrap: wrap; row-gap: .4em; }
+  .wnow > div { flex-basis: 100%; margin-left: 0; text-align: left; }
+  .wdays > div { grid-template-columns: minmax(0, 1fr) 1.5em 2.4em 2.4em; gap: .6em; }
+  .wdays i { display: none; }
+}
