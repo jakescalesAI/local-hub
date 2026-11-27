@@ -30,6 +30,18 @@ final class Native {
 
     // ── apps, inputs, launching ───────────────────────────────────────────────────────────────
 
+    /** Whether Home brings LocalHub back. Off by default; the page can offer it as a setting. */
+    @JavascriptInterface
+    public boolean homeWatch() { return activity.prefs.homeWatch(); }
+
+    @JavascriptInterface
+    public void setHomeWatch(boolean on) {
+        if (!activity.pageTrusted) return;
+        activity.prefs.setHomeWatch(on);
+        if (on) HomeWatchService.start(context);
+        else context.stopService(new android.content.Intent(context, HomeWatchService.class));
+    }
+
     @JavascriptInterface
     public String apps() {
         if (!activity.pageTrusted) return "[]";
