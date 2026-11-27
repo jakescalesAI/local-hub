@@ -15,7 +15,26 @@
 //   GET  /api/connections/agent        what the assistant may use: names, actions and whether each is connected
 //   POST /api/connections/call         { connection, action, params } runs a call here, with the key added here
 //   GET  /api/connections/confirm/<id>, POST { allow }  the chat card for a write
+//   GET  /api/connections/asks         the writes waiting for an answer, so the Connections page can show their cards too
+//   GET  /api/connections/activity?limit=  the newest calls first (see the activity log below)
+//   POST /api/connections/access       { caller, connection, allow: true|false } or { caller, all: true, allow: false } (Revoke all)
 // Keys stay in config/secrets.json. They never reach the page, the assistant, a log or an export.
+//
+// For the gateway (only from this computer: 127.0.0.1 or localhost, never through a proxy):
+//   GET  /api/connections/tools?q=<words>&caller=<app>&limit=20
+//        Searches the tools of connected services by words. With caller, only what that app may use.
+//        → { tools: [{ connection, connectionName, action, label, write, asks, params }] }
+//          params is the MCP tool's input schema, or { path, query, body } names for a REST action.
+//   POST /api/connections/call   { caller, connection, action, params }
+//        caller is one of assistant (the Hub Assistant), claude, chatgpt, openbot. Left out, it's the hub's own pages.
+//        403 { ok: false, error } when that app isn't allowed that connection (or reading/changing it is off).
+//        428 { needsConfirmation: true, id, what } for a write: a card waits on the Connections page (and in chat) and
+//            GET /api/connections/confirm/<id> says what it is. A write from claude, chatgpt or openbot always asks.
+//        200 { ok: true, connection, note, data } otherwise. data is a string of JSON with secrets taken out.
+// Per-app access lives in config/connections.json next to the read/write permissions: access.<caller>.<connection> is
+// allow or revoked. The Hub Assistant may use everything until revoked; the gateway's apps nothing until allowed.
+// The activity log (data/connection-activity.log, one JSON line per call) has when, which app, which connection and
+// action, read or write, and what happened (ok, asked, allowed, denied, refused, failed). Never a key, params or a reply.
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -43,6 +62,66 @@ const READ_OK = ['on', 'off']
 const AUTH_TYPES = ['token', 'apiKey', 'basic', 'oauth', 'deviceCode', 'awsSigV4', 'azureClientSecret', 'mcp', 'calendarFeed', 'claudeLogin', 'none']
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
+// A call stopped by a rule, rather than one that went wrong. The reason goes in the activity log.
+const refuse = (message, status, reason) => Object.assign(fail(message, status), { refusal: true, reason })
+
+// Who may call. The gateway's apps come in from this computer only and start with nothing allowed.
+export const CALLERS = { assistant: 'Hub Assistant', claude: 'Claude', chatgpt: 'ChatGPT', openbot: 'OpenBot' }
+export const GATEWAY_CALLERS = ['claude', 'chatgpt', 'openbot']
+const ACCESS_OK = ['allow', 'revoked']
+// allow, revoked, or none (never chosen). The hub's own pages (no caller) aren't an app and aren't asked.
+export function accessOf(state, caller, connection) {
+  const v = state?.access?.[caller]?.[connection]
+  if (ACCESS_OK.includes(v)) return v
+  return caller === 'assistant' ? 'allow' : 'none'
+}
+export const mayUse = (state, caller, connection) => caller === 'hub' || accessOf(state, caller, connection) === 'allow'
+
+// Words to tools: each word found in the tool's name, its label or its service's name counts. Every word has to be found somewhere.
+const words = q => String(q || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 1).map(w => (w.length > 3 ? w.replace(/(ies|es|s)$/, m => (m === 'ies' ? 'y' : '')) : w)).slice(0, 12)
+export function searchTools(entries, q, limit = 20) {
+  const want = words(q), n = Math.max(1, Math.min(100, Number(limit) || 20))
+  if (!want.length) return entries.slice(0, n)
+  const scored = []
+  for (const e of entries) {
+    const id = `${e.action}`.toLowerCase().replace(/[_-]+/g, ' '), label = `${e.label || ''}`.toLowerCase(), svc = `${e.connection} ${e.connectionName || ''}`.toLowerCase()
+    let score = 0, all = true
+    for (const w of want) {
+      const s = (id.includes(w) ? 3 : 0) + (label.includes(w) ? 2 : 0) + (svc.includes(w) ? 2 : 0)
+      if (!s) { all = false; break }
+      score += s
+    }
+    if (all) scored.push([score, e])
+  }
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, n).map(x => x[1])
+}
+
+// The activity log: one line per call, rolled over at LOG_LIMIT. Only names and outcomes go in.
+const LOG_FIELDS = ['caller', 'connection', 'action', 'kind', 'result', 'reason', 'how']
+export function logActivity(file, entry) {
+  try {
+    const line = { at: new Date().toISOString() }
+    for (const k of LOG_FIELDS) if (entry?.[k] !== undefined && entry[k] !== '') line[k] = String(entry[k]).replace(/[\u0000-\u001f]/g, ' ').slice(0, 80)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    if (fs.existsSync(file) && fs.statSync(file).size > LOG_LIMIT) fs.renameSync(file, `${file}.1`)
+    fs.appendFileSync(file, `${JSON.stringify(line)}\n`)
+  } catch {}
+}
+export function readActivity(file, limit = 100) {
+  const n = Math.max(1, Math.min(1000, Number(limit) || 100))
+  const lines = []
+  for (const f of [file, `${file}.1`]) {
+    if (lines.length >= n) break
+    let text = ''
+    try { text = fs.readFileSync(f, 'utf8') } catch { continue }
+    for (const l of text.split('\n').reverse()) {
+      if (!l) continue
+      try { lines.push(JSON.parse(l)) } catch {}
+      if (lines.length >= n) break
+    }
+  }
+  return lines
+}
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const clean = (s, n = 200) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n)
 const cleanName = s => clean(typeof s === 'string' ? s : '', 60).replace(/[<>]/g, '').trim()
@@ -477,10 +556,11 @@ async function mcpSession(open, fn) {
   } finally { c.close() }
 }
 
-export function create({ here, run } = {}) {
+export function create({ here, run, stateFile: stateAt, activityFile } = {}) {
   const dir = path.join(here, 'connections')
   const WRITE_LOG = path.join(here, 'data', 'connection-writes.log')
-  const stateFile = () => configPath('connections.json')
+  const ACTIVITY = activityFile || path.join(here, 'data', 'connection-activity.log')
+  const stateFile = () => stateAt || configPath('connections.json')
   const asks = new Map()
   const flows = new Map() // sign-ins under way, by connection id
   const azureTokens = new Map()
@@ -488,8 +568,9 @@ export function create({ here, run } = {}) {
   const readState = () => {
     try {
       const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8'))
-      return { permissions: isObj(s.permissions) ? s.permissions : {}, status: isObj(s.status) ? s.status : {}, tools: isObj(s.tools) ? s.tools : {}, custom: Array.isArray(s.custom) ? s.custom : [] }
-    } catch { return { permissions: {}, status: {}, tools: {}, custom: [] } }
+      const o = k => (isObj(s[k]) ? s[k] : {})
+      return { permissions: o('permissions'), status: o('status'), tools: o('tools'), access: o('access'), used: o('used'), custom: Array.isArray(s.custom) ? s.custom : [] }
+    } catch { return { permissions: {}, status: {}, tools: {}, access: {}, used: {}, custom: [] } }
   }
   const writeState = st => {
     const file = stateFile()
@@ -565,6 +646,7 @@ export function create({ here, run } = {}) {
       else if (f.default) out[f.name] = f.default
     }
     if (isObj(box._oauth)) out._oauth = box._oauth
+    if (isObj(box._client)) out._client = box._client
     return out
   }
   const writeSaved = (m, values) => {
@@ -578,6 +660,7 @@ export function create({ here, run } = {}) {
       if (m.store?.alsoList?.[f.name] && !Array.isArray(s[key]?.[m.store.alsoList[f.name]])) box[m.store.alsoList[f.name]] = [v]
     }
     if (values._oauth) box._oauth = values._oauth
+    if (values._client) box._client = values._client
     if (key) saveSecrets({ [key]: { ...(isObj(s[key]) ? s[key] : {}), ...box } })
     else saveSecrets({ connections: { ...(isObj(s.connections) ? s.connections : {}), [m.id]: box } })
   }
@@ -588,6 +671,7 @@ export function create({ here, run } = {}) {
       for (const f of fieldsOf(m)) { delete left[m.store?.fields?.[f.name] || storeName(f)]; delete left[m.store?.alsoList?.[f.name]] }
       if (m.store.listKey) delete left[m.store.listKey]
       delete left._oauth
+      delete left._client
       return saveSecrets({ [m.store.key]: left })
     }
     const rest = { ...(isObj(s.connections) ? s.connections : {}) }
@@ -601,6 +685,7 @@ export function create({ here, run } = {}) {
     if (m.auth.type === 'calendarFeed') return feeds().length > 0
     if (m.auth.type === 'claudeLogin') return claudeAccounts().some(a => fs.existsSync(path.join(expandHome(a.configDir), '.credentials.json')))
     if (m.custom && !fieldsOf(m).length) return !!readState().status[m.id]?.at
+    if (m.mcpDef && !fieldsOf(m).length && !m.auth.signIn) return !!readState().status[m.id]?.ok
     if (['oauth', 'deviceCode'].includes(m.auth.type) || vals._oauth) return !!vals._oauth?.refreshToken || !!vals._oauth?.accessToken
     const need = fieldsOf(m).filter(f => !f.optional)
     return need.length > 0 && need.every(f => !!vals[f.name])
@@ -696,15 +781,70 @@ export function create({ here, run } = {}) {
     return j.access_token
   }
 
+  // The client a sign-in uses: the owner's own (fields), one saved for another service of the same family, or the one
+  // the server registered for this hub.
+  const clientOf = (m, vals) => ({ id: vals.client_id || vals.clientId || vals._client?.clientId || '', secret: vals.client_secret || vals._client?.clientSecret || '' })
+  // An MCP server's sign-in names the server it's for (RFC 8707), unless the manifest says its provider refuses that.
+  const resourceOf = m => (m.auth.signIn?.kind === 'mcpOauth' && m.auth.signIn.resource !== false && m.mcp?.url ? { resource: m.mcp.url } : {})
+  // Slack hands a user token back under authed_user.
+  const tokensIn = j => (j?.access_token || !isObj(j?.authed_user) ? j || {} : { ...j, ...j.authed_user })
+  const getJson = async u => {
+    const r = await outFetch(httpUrl(u, 'The sign-in address').href, { redirect: 'error', signal: AbortSignal.timeout(CALL_TIMEOUT), headers: { accept: 'application/json' } }).catch(() => null)
+    return r?.ok ? jsonOf(r) : null
+  }
+  // Where an MCP server signs in: its own metadata (RFC 9728), then its sign-in server's (RFC 8414 or OpenID).
+  async function mcpAuthServer(m) {
+    const si = m.auth.signIn
+    if (si.authorizeUrl && si.tokenUrl) return { authorizeUrl: si.authorizeUrl, tokenUrl: si.tokenUrl, scopes: si.scopes || [] }
+    const u = new URL(m.mcp.url), tail = u.pathname.replace(/\/+$/, '')
+    let issuer = '', scopes = si.scopes || null
+    for (const at of [...(tail ? [`/.well-known/oauth-protected-resource${tail}`] : []), '/.well-known/oauth-protected-resource']) {
+      const j = await getJson(new URL(at, u.origin).href)
+      if (typeof j?.authorization_servers?.[0] === 'string') { issuer = j.authorization_servers[0]; scopes ||= Array.isArray(j.scopes_supported) ? j.scopes_supported : null; break }
+    }
+    const a = new URL(issuer || u.origin), ip = a.pathname.replace(/\/+$/, '')
+    const tries = ip ? [`/.well-known/oauth-authorization-server${ip}`, `/.well-known/openid-configuration${ip}`, `${ip}/.well-known/openid-configuration`] : ['/.well-known/oauth-authorization-server', '/.well-known/openid-configuration']
+    for (const at of tries) {
+      const j = await getJson(new URL(at, a.origin).href)
+      if (typeof j?.authorization_endpoint === 'string' && typeof j?.token_endpoint === 'string') {
+        return { authorizeUrl: httpUrl(j.authorization_endpoint).href, tokenUrl: httpUrl(j.token_endpoint).href, registerUrl: typeof j.registration_endpoint === 'string' ? httpUrl(j.registration_endpoint).href : '', scopes: scopes || [] }
+      }
+    }
+    throw fail(`${m.name} didn’t say where to sign in. Try again in a minute.`, 502)
+  }
+  // A server that lets clients register themselves (RFC 7591) gets this hub as one, with this machine's return address.
+  async function registerClient(m, auth) {
+    if (!auth.registerUrl) throw fail(`${m.name} needs your own OAuth app. Fill in its client ID and secret, then sign in.`)
+    const r = await outFetch(auth.registerUrl, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(CALL_TIMEOUT), headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ client_name: 'LocalHub', redirect_uris: [redirectUri()], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }),
+    })
+    const j = await jsonOf(r)
+    if (!r.ok || typeof j.client_id !== 'string') throw fail(`${m.name} wouldn’t register LocalHub for sign-in${j.error_description ? `. It said: ${clean(j.error_description, 160)}` : ''}`, 502)
+    return { clientId: j.client_id, ...(typeof j.client_secret === 'string' ? { clientSecret: j.client_secret } : {}) }
+  }
+  // Another service of the same family (the three Google ones) lends its client, so it's typed once.
+  const sharedClient = m => {
+    const fam = m.auth.signIn?.shareClient
+    if (!fam) return {}
+    for (const o of shipped()) {
+      if (o.id === m.id || o.auth.signIn?.shareClient !== fam) continue
+      const v = saved(o)
+      if (v.client_id) return { client_id: v.client_id, ...(v.client_secret ? { client_secret: v.client_secret } : {}) }
+    }
+    return {}
+  }
+
   async function oauthToken(m, vals) {
     const t = vals._oauth
     if (!t) throw fail(`${m.name} isn’t signed in`, 409)
     if (t.accessToken && (!t.until || t.until > Date.now() + 60e3)) return t.accessToken
     if (!t.refreshToken) throw fail(`${m.name} needs signing in again`, 401)
     const si = m.auth.signIn
-    const form = { grant_type: 'refresh_token', refresh_token: t.refreshToken, client_id: vals.client_id || vals.clientId || '', ...(vals.client_secret ? { client_secret: vals.client_secret } : {}) }
-    const r = await outFetch(fill(si.tokenUrl, { tenant: vals.tenant, site: (vals.site || '').replace(/\/+$/, '') }, false), { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(CALL_TIMEOUT), headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams(form).toString() })
-    const j = await jsonOf(r)
+    const c = clientOf(m, vals)
+    const form = { grant_type: 'refresh_token', refresh_token: t.refreshToken, client_id: c.id, ...(c.secret ? { client_secret: c.secret } : {}), ...resourceOf(m) }
+    const r = await outFetch(vals._client?.tokenUrl || fill(si.tokenUrl, { tenant: vals.tenant, site: (vals.site || '').replace(/\/+$/, '') }, false), { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(CALL_TIMEOUT), headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams(form).toString() })
+    const j = tokensIn(await jsonOf(r))
     if (!r.ok || !j.access_token) throw fail(`${m.name} needs signing in again`, 401)
     const next = { ...t, accessToken: j.access_token, refreshToken: j.refresh_token || t.refreshToken, until: j.expires_in ? Date.now() + j.expires_in * 1000 : 0 }
     writeSaved(m, { ...vals, _oauth: next })
@@ -771,16 +911,17 @@ export function create({ here, run } = {}) {
     if (!/BEGIN:VCALENDAR/.test(t)) return { ok: false, message: 'That link doesn’t lead to a calendar file. Look for the secret address in iCal format.' }
     return { ok: true, message: 'Connected', account: clean(vals.label, 60) }
   }
-  const mcpOpen = (m, vals) => {
+  const mcpOpen = async (m, vals) => {
     const d = m.mcpDef
-    const key = secretValue(m, vals)
+    // A server signed in to through the browser gets its sign-in's token, refreshed here when it's run out.
+    const key = vals._oauth || m.auth.signIn ? await oauthToken(m, vals) : secretValue(m, vals)
     if (d.transport === 'stdio') return () => mcpOverStdio(d.command, d.args || [], d.envKey && key ? { [d.envKey]: key } : {})
     const headers = {}
     if (key) headers[(d.auth?.header || 'authorization').toLowerCase()] = `${d.auth?.prefix ?? 'Bearer '}${key}`
     return () => mcpOverHttp(d.url, headers)
   }
   async function mcpTools(m, vals) {
-    const out = await mcpSession(mcpOpen(m, vals), c => c.post('tools/list', {}))
+    const out = await mcpSession(await mcpOpen(m, vals), c => c.post('tools/list', {}))
     const values = Object.values(vals).filter(v => typeof v === 'string')
     // A server can echo its key in what it says about a tool, and all of this is stored and listed.
     const shown = (text, n) => clean(scrubWith(String(text ?? '').slice(0, 2000), values), n)
@@ -816,12 +957,16 @@ export function create({ here, run } = {}) {
       account: connected ? st.status[m.id]?.account || '' : '', checkedAt: connected ? st.status[m.id]?.at || 0 : 0, lastOk: connected ? st.status[m.id]?.ok ?? null : null,
       many: !!m.store?.listKey, runsHere: m.mcpDef?.transport === 'stdio', permissions: permsOf(st, m), warn: m.warn || [], tested: m.tested || 'docs-only', feeds: m.auth.type === 'calendarFeed' ? feeds().map(f => clean(f.label || 'Calendar', 60)) : undefined,
       accounts: m.auth.type === 'claudeLogin' ? claudeAccounts().map(x => clean(x.label || x.configDir, 60)) : undefined,
+      usedAt: st.used[m.id]?.at || 0, usedBy: st.used[m.id]?.by ? (st.used[m.id].by === 'hub' ? 'LocalHub' : CALLERS[st.used[m.id].by] || '') : '',
+      apps: Object.fromEntries(Object.keys(CALLERS).map(c => [c, accessOf(st, c, m.id)])),
     }
   }
 
   // What the assistant sees: never a key, and only what's connected can be called.
-  const agentView = () => all().map(m => {
-    const st = readState(), connected = isConnected(m), p = permsOf(st, m), def = m.mcpDef
+  const agentView = caller => all().map(m => {
+    const st = readState(), p = permsOf(st, m), def = m.mcpDef
+    if (caller && !mayUse(st, caller, m.id)) return { id: m.id, name: m.name, category: m.category || 'Other', connected: false, allowed: false }
+    const connected = isConnected(m)
     const tools = def ? st.tools[m.id] || [] : null
     const shape = x => ({ id: x.id, label: x.label, ...(x.path ? { path: x.path } : {}), ...(x.query?.length ? { query: x.query } : {}), ...(x.body?.length ? { body: x.body } : {}), ...(x.free ? { free: 'params: { path, query, body }' } : {}) })
     return {
@@ -879,7 +1024,7 @@ export function create({ here, run } = {}) {
     const values = Object.values(vals).filter(v => typeof v === 'string')
     try {
       if (res.tool) {
-        const out = await mcpSession(mcpOpen(m, vals), c => c.post('tools/call', { name: res.tool.id, arguments: given }))
+        const out = await mcpSession(await mcpOpen(m, vals), c => c.post('tools/call', { name: res.tool.id, arguments: given }))
         return { status: 200, data: out }
       }
       const reply = await send(m, vals, planAction(m, vals, res, given))
@@ -947,23 +1092,53 @@ export function create({ here, run } = {}) {
     }
   }
 
-  async function call(body) {
+  // Every call, allowed or not, leaves one line in the activity log. A connection's last use is kept with its status.
+  const record = entry => logActivity(ACTIVITY, entry)
+  const markUsed = (id, caller) => { const st = readState(); st.used[id] = { at: Date.now(), by: caller }; writeState(st) }
+  const callerName = c => (c === 'hub' ? 'LocalHub' : CALLERS[c] || c)
+
+  async function call(body, { caller = 'hub' } = {}) {
+    const entry = { caller, connection: clean(body?.connection, 48), action: clean(body?.action, 80) }
+    try {
+      const out = await callChecked(body, caller, entry)
+      record({ ...entry, result: out.ask ? 'asked' : 'ok' })
+      if (!out.ask) markUsed(entry.connection, caller)
+      return out
+    } catch (e) {
+      record({ ...entry, result: e.refusal ? 'refused' : 'failed', reason: e.reason || '' })
+      throw e
+    }
+  }
+  async function callChecked(body, caller, entry) {
+    if (caller !== 'hub' && !CALLERS[caller]) throw refuse(`${clean(caller, 40)} isn’t an app Connections knows.`, 403, 'unknown app')
     const m = byId(String(body?.connection || ''))
-    if (!m) throw fail(`There’s no connection called ${clean(body?.connection, 40)}`, 404)
-    if (!isConnected(m)) throw fail(`${m.name} isn’t connected. Offer the user its card with connection_offer. Never ask for the key in chat.`, 409)
+    if (!m) throw refuse(`There’s no connection called ${clean(body?.connection, 40)}`, 404, 'no such connection')
+    // Checked before anything else, so an app that isn't allowed learns nothing more about the connection.
+    if (!mayUse(readState(), caller, m.id)) throw refuse(`${callerName(caller)} isn’t allowed to use ${m.name}. It can be allowed in Connections, under Apps.`, 403, 'app not allowed')
+    if (!isConnected(m)) throw refuse(`${m.name} isn’t connected. Offer the user its card with connection_offer. Never ask for the key in chat.`, 409, 'not connected')
     const res = resolveAction(m, String(body?.action || ''))
+    entry.kind = res.write ? 'write' : 'read'
     const p = permsOf(readState(), m), vals = saved(m), params = isObj(body?.params) ? body.params : {}
-    if (!res.write && p.read === 'off') throw fail(`Reading from ${m.name} is turned off in Connections.`, 403)
-    if (res.write && p.write === 'off') throw fail(`Changing things on ${m.name} is turned off in Connections.`, 403)
-    if (res.write && p.write === 'ask') {
+    if (!res.write && p.read === 'off') throw refuse(`Reading from ${m.name} is turned off in Connections.`, 403, 'reading off')
+    if (res.write && p.write === 'off') throw refuse(`Changing things on ${m.name} is turned off in Connections.`, 403, 'changes off')
+    // The gateway's apps always ask before a change, whatever the setting says.
+    if (res.write && (p.write === 'ask' || GATEWAY_CALLERS.includes(caller))) {
       const id = crypto.randomBytes(16).toString('hex')
-      const what = `${res.label || 'Make a change'} on ${m.name}?`
-      // Checked again on Allow: the connection or the permission may have changed since the card went up.
+      const what = `${caller === 'hub' || caller === 'assistant' ? '' : `${callerName(caller)}: `}${res.label || 'Make a change'} on ${m.name}?`
+      // Checked again on Allow: the connection, the permission or the app's access may have changed since the card went up.
       const still = () => {
         if (!byId(m.id) || !isConnected(m)) throw fail(`${m.name} isn’t connected any more, so nothing was sent.`, 409)
         if (permsOf(readState(), m).write === 'off') throw fail(`Changing things on ${m.name} was turned off, so nothing was sent.`, 403)
+        if (!mayUse(readState(), caller, m.id)) throw fail(`${callerName(caller)} isn’t allowed to use ${m.name} any more, so nothing was sent.`, 403)
       }
-      asks.set(id, { what, label: cardLabel(m, vals, res, params), expires: Date.now() + ASK_LIFE, done: `The change on ${m.name} went through.`, step: () => { still(); return runWrite(m, res, params, 'card') }, denied: () => logWrite(m, res, 'card', 'denied') })
+      const line = { ...entry, kind: 'write', how: 'card' }
+      asks.set(id, {
+        what, caller, connection: m.id, label: cardLabel(m, vals, res, params), at: Date.now(), expires: Date.now() + ASK_LIFE, done: `The change on ${m.name} went through.`,
+        step: async () => {
+          try { still(); const out = await runWrite(m, res, params, 'card'); record({ ...line, result: 'allowed' }); markUsed(m.id, caller); return out } catch (e) { record({ ...line, result: 'failed' }); throw e }
+        },
+        denied: () => { logWrite(m, res, 'card', 'denied'); record({ ...line, result: 'denied' }) },
+      })
       for (const [k, a] of asks) if (a.expires < Date.now()) asks.delete(k)
       return { ask: { id, what, error: `${what} A card is on screen. Stop here and wait for the user. Only the card’s Allow counts, and a typed yes doesn’t.` } }
     }
@@ -971,13 +1146,32 @@ export function create({ here, run } = {}) {
     return dataReply(m, vals, await runAction(m, vals, res, params))
   }
 
+  // What the gateway searches: the tools of connected services, minus what's turned off, minus what the app may not use.
+  function toolEntries(caller) {
+    const st = readState(), out = []
+    for (const m of all()) {
+      if (caller && !mayUse(st, caller, m.id)) continue
+      if (!isConnected(m)) continue
+      const p = permsOf(st, m)
+      const list = m.mcpDef
+        ? (st.tools[m.id] || []).map(t => ({ id: t.id, label: t.label, write: !t.readOnly, params: t.schema || null }))
+        : [...(m.read || []).map(x => ({ ...x, write: false })), ...(m.write || []).map(x => ({ ...x, write: true }))].map(x => ({ id: x.id, label: x.label, write: x.write, params: x.free ? { path: 'string', query: 'object', body: 'object' } : { path: x.path || '', query: x.query || [], body: x.body || [] } }))
+      for (const t of list) {
+        if (t.write ? p.write === 'off' : p.read === 'off') continue
+        out.push({ connection: m.id, connectionName: m.name, action: t.id, label: t.label, write: t.write, asks: t.write && (p.write === 'ask' || GATEWAY_CALLERS.includes(caller)), params: t.params })
+      }
+    }
+    return out
+  }
+
   // Sign-in with the owner's own client. Nothing of ours is in the repo.
   const redirectUri = () => `http://127.0.0.1:${PORT}/api/connections/oauth/callback`
   async function startSignIn(m, fields) {
     const si = m.auth.signIn
     if (!si) throw fail(`${m.name} takes a key, not a sign-in`)
-    const vals = { ...saved(m), ...cleanFields(m, fields, false) }
+    const vals = { ...sharedClient(m), ...saved(m), ...cleanFields(m, fields, false) }
     if (vals.site) await refuseHub(httpUrl(vals.site))
+    if (si.kind === 'mcpOauth') return startMcpSignIn(m, si, vals)
     if (!si.givesKey) for (const f of fieldsOf(m)) if (!f.optional && !vals[f.name]) throw fail(`${f.label} is needed`)
     const clientId = vals.client_id || vals.clientId || ''
     const urlOf = u => fill(u, { tenant: vals.tenant, site: (vals.site || '').replace(/\/+$/, '') }, false)
@@ -1020,6 +1214,28 @@ export function create({ here, run } = {}) {
     flows.set(m.id, { kind: 'oauth', state: 'waiting', oauthState: state, verifier, vals, until: Date.now() + ASK_LIFE })
     return { kind: 'oauth', authorizeUrl: linkFrom(url.href, m.name), redirectUri: redirectUri() }
   }
+  async function startMcpSignIn(m, si, vals) {
+    for (const f of fieldsOf(m)) if (!f.optional && !vals[f.name]) throw fail(`${f.label} is needed`)
+    const auth = await mcpAuthServer(m)
+    // A client this hub registered is kept and used again, as long as it was for the same sign-in server.
+    let client = vals.client_id ? null : vals._client?.tokenUrl === auth.tokenUrl && vals._client?.clientId ? vals._client : null
+    if (!vals.client_id && !client) client = await registerClient(m, auth)
+    vals = { ...vals, _client: { ...(client || {}), authorizeUrl: auth.authorizeUrl, tokenUrl: auth.tokenUrl } }
+    writeSaved(m, vals)
+    const state = crypto.randomBytes(16).toString('hex'), verifier = crypto.randomBytes(32).toString('base64url')
+    const url = httpUrl(auth.authorizeUrl, 'The sign-in page')
+    url.searchParams.set('response_type', 'code')
+    url.searchParams.set('client_id', clientOf(m, vals).id)
+    url.searchParams.set('redirect_uri', redirectUri())
+    url.searchParams.set('state', state)
+    url.searchParams.set('code_challenge', crypto.createHash('sha256').update(verifier).digest('base64url'))
+    url.searchParams.set('code_challenge_method', 'S256')
+    if (auth.scopes?.length) url.searchParams.set(si.scopeParam || 'scope', auth.scopes.join(si.scopeSep || ' '))
+    for (const [k, v] of Object.entries(resourceOf(m))) url.searchParams.set(k, v)
+    for (const [k, v] of Object.entries(si.extra || {})) url.searchParams.set(k, v)
+    flows.set(m.id, { kind: 'oauth', state: 'waiting', oauthState: state, verifier, vals, until: Date.now() + ASK_LIFE })
+    return { kind: 'oauth', authorizeUrl: linkFrom(url.href, m.name), redirectUri: redirectUri() }
+  }
   async function finishTokens(m, vals, tj, flow) {
     const oauth = { accessToken: tj.access_token, refreshToken: tj.refresh_token || '', until: tj.expires_in ? Date.now() + tj.expires_in * 1000 : 0 }
     const next = { ...vals, _oauth: oauth }
@@ -1048,10 +1264,11 @@ export function create({ here, run } = {}) {
       if (out.ok) { writeSaved(m, next); setStatus(m.id, out) }
       return out
     }
-    const form = { grant_type: 'authorization_code', code, redirect_uri: redirectUri(), client_id: vals.client_id || vals.clientId || '', ...(vals.client_secret ? { client_secret: vals.client_secret } : {}), ...(si.pkce !== false ? { code_verifier: flow.verifier } : {}) }
-    const url = fill(si.tokenUrl, { tenant: vals.tenant, site: (vals.site || '').replace(/\/+$/, '') }, false)
+    const c = clientOf(m, vals)
+    const form = { grant_type: 'authorization_code', code, redirect_uri: redirectUri(), client_id: c.id, ...(c.secret ? { client_secret: c.secret } : {}), ...(si.pkce !== false ? { code_verifier: flow.verifier } : {}), ...resourceOf(m) }
+    const url = vals._client?.tokenUrl || fill(si.tokenUrl, { tenant: vals.tenant, site: (vals.site || '').replace(/\/+$/, '') }, false)
     const r = await outFetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(CALL_TIMEOUT), headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams(form).toString() })
-    const j = await r.json().catch(() => ({}))
+    const j = tokensIn(await r.json().catch(() => ({})))
     if (!r.ok || !j.access_token) { flow.state = 'failed'; flow.message = scrubWith(clean(j.error_description || j.error || `${m.name} refused the sign-in`, 240), Object.values(vals).filter(v => typeof v === 'string')); throw fail(flow.message) }
     return finishTokens(m, vals, j, flow)
   }
@@ -1192,6 +1409,8 @@ export function create({ here, run } = {}) {
     delete st.status[cid]
     delete st.permissions[cid]
     delete st.tools[cid]
+    delete st.used[cid]
+    for (const c of Object.values(st.access)) if (isObj(c)) delete c[cid]
     writeState(st)
     return { ok: true }
   }
@@ -1231,8 +1450,23 @@ export function create({ here, run } = {}) {
     const hereOnly = m => {
       if (m?.mcpDef?.transport === 'stdio' && !isLocal(req)) throw fail('A local command can only be run from this computer. Open the hub at localhost there.', 403)
     }
-    if (p === '/api/connections' && req.method === 'GET') return out({ connections: all().map(pageView), localCommands: isLocal(req) })
-    if (p === '/api/connections/agent' && req.method === 'GET') return out({ connections: agentView() })
+    if (p === '/api/connections' && req.method === 'GET') return out({ connections: all().map(pageView), localCommands: isLocal(req), apps: Object.entries(CALLERS).map(([id, name]) => ({ id, name, gateway: GATEWAY_CALLERS.includes(id) })) })
+    if (p === '/api/connections/agent' && req.method === 'GET') {
+      const c = url.searchParams.get('caller') || ''
+      return out({ connections: agentView(CALLERS[c] ? c : '') })
+    }
+    // The gateway's search. Only this computer may ask, since it's how other apps find what they can call.
+    if (p === '/api/connections/tools' && req.method === 'GET') {
+      if (!isLocal(req)) return out({ ok: false, error: 'Tool search only answers on this computer.' }, 403)
+      const c = url.searchParams.get('caller') || ''
+      if (c && !CALLERS[c]) return out({ ok: false, error: `${clean(c, 40)} isn’t an app Connections knows.` }, 403)
+      return out({ tools: searchTools(toolEntries(c || null), url.searchParams.get('q') || '', url.searchParams.get('limit') || 20) })
+    }
+    if (p === '/api/connections/activity' && req.method === 'GET') return out({ activity: readActivity(ACTIVITY, url.searchParams.get('limit') || 100) })
+    if (p === '/api/connections/asks' && req.method === 'GET') {
+      const now = Date.now()
+      return out({ asks: [...asks.entries()].filter(([, a]) => a.expires > now).map(([id, a]) => ({ id, what: a.what, label: a.label, caller: a.caller, connection: a.connection, at: a.at })) })
+    }
     if (p === '/api/connections/export' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': 'attachment; filename="local-hub-connections.json"', 'cache-control': 'no-store' })
       return res.end(JSON.stringify(exportFile(), null, 2)), true
@@ -1270,12 +1504,39 @@ export function create({ here, run } = {}) {
     if (p === '/api/connections/call') {
       try {
         const given = await readBody(req)
+        const caller = given?.caller ? clean(given.caller, 40) : 'hub'
+        // An app named as the caller only ever comes from this computer: the gateway, or the assistant's own tools.
+        if (caller !== 'hub' && !isLocal(req)) {
+          record({ caller, connection: clean(given?.connection, 48), action: clean(given?.action, 80), result: 'refused', reason: 'not from this computer' })
+          throw fail('Apps can only call connections from this computer.', 403)
+        }
         hereOnly(byId(String(given?.connection || '')))
-        const done = await call(given)
+        const done = await call(given, { caller })
         if (done.ask) return out({ error: done.ask.error, needsConfirmation: true, id: done.ask.id, what: done.ask.what }, 428)
         return out(done)
       } catch (e) { return out({ ok: false, error: scrubSecrets(e.message) }, e.status || 500) }
     }
+    if (p === '/api/connections/access') return guarded(async () => {
+      const b = await readBody(req)
+      const caller = String(b?.caller || '')
+      if (!CALLERS[caller]) throw fail('Pick which app')
+      if (typeof b?.allow !== 'boolean') throw fail('allow has to be true or false')
+      const st = readState()
+      st.access[caller] = isObj(st.access[caller]) ? st.access[caller] : {}
+      if (b.all === true) {
+        // Revoke all: every connection, the ones it never had included, so nothing is left to it.
+        if (b.allow) throw fail('Allow is one connection at a time')
+        for (const m of all()) st.access[caller][m.id] = 'revoked'
+      } else {
+        const m = byId(String(b?.connection || ''))
+        if (!m) throw fail('There’s no connection with that id', 404)
+        st.access[caller][m.id] = b.allow ? 'allow' : 'revoked'
+      }
+      writeState(st)
+      // A card already up for that app is taken down with its access.
+      if (!b.allow) for (const [k, a] of asks) if (a.caller === caller && (b.all === true || a.connection === b.connection)) { asks.delete(k); a.denied() }
+      return { ok: true, connections: all().map(pageView) }
+    })
     if (p === '/api/connections/custom') return guarded(async () => makeCustom(await readBody(req), { local: isLocal(req) }))
     if (p === '/api/connections/custom/remove') return guarded(async () => removeCustom(String((await readBody(req))?.id || '')))
     if (p === '/api/connections/import') return guarded(async () => importFile(await readBody(req), { local: isLocal(req) }))

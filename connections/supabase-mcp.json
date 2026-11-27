@@ -1,0 +1,29 @@
+{
+  "id": "supabase-mcp",
+  "name": "Supabase (MCP)",
+  "category": "Remote MCP",
+  "auth": {
+    "type": "mcp",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "fields": [],
+    "keyHelp": "No key or app to make: LocalHub registers itself with the server, then you sign in on its own page.",
+    "signIn": {
+      "kind": "mcpOauth"
+    }
+  },
+  "mcp": {
+    "url": "https://mcp.supabase.com/mcp",
+    "official": true,
+    "auth": "oauth",
+    "docs": "https://supabase.com/docs/guides/mcp"
+  },
+  "read": [],
+  "write": [],
+  "docs": [
+    "https://supabase.com/docs/guides/mcp"
+  ],
+  "checked": "2026-11-26",
+  "tested": "mock only; the real sign-in is run by the owner",
+  "notes": "Supabase’s remote MCP server with OAuth and self-registration."
+}
