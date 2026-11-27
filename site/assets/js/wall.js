@@ -8,7 +8,7 @@
 (function () {
   "use strict"
 
-  var SCREENS = ["hub", "home-3d", "hub-apps", "smart-things", "devices", "hub-sidebar", "home-above"]
+  var SCREENS = ["hub", "home-3d", "assistant", "browser", "smart-things", "hub-apps", "files", "devices", "hub-sidebar", "home-above"]
   var SLICES = 16
   var CAMERA = 2.4 // camera distance, as a multiple of the cylinder's radius (further back: less stretch at the edges)
   var MAX_WIDTH = 64 // a tile is never wider than this share of the row, so a phone still shows its neighbours

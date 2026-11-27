@@ -619,7 +619,7 @@ textarea::placeholder { color: var(--label-2, rgba(60, 60, 67, .6)); }
 :host-context(html[data-tvlook]) .confirm-row button.yes, :host-context(html[data-tvlook]) .confirm-row button:hover { background: var(--ui-sel); color: #000; }
 :host-context(html[data-tvlook]) .err { background: none; color: #ff8a80; padding: 0 7px; }
 :host-context(html[data-tvlook]) .ffoot { padding: 8px var(--chat-side) 32px; }
-:host-context(html[data-tvlook]) .pill, :host-context(html[data-tvlook]) .ffoot .pill { min-height: var(--chat-bar); padding: 4px; border-radius: calc(var(--chat-bar) / 2); background: var(--ui-fill); box-shadow: var(--ui-edge); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:host-context(html[data-tvlook]) .pill, :host-context(html[data-tvlook]) .ffoot .pill { min-height: var(--chat-bar); padding: 4px; border-radius: calc(var(--chat-bar) / 2); background: #2c2d32; /* one solid grey on every tab, over any wallpaper or page */ box-shadow: var(--ui-edge); -webkit-backdrop-filter: none; backdrop-filter: none; }
 :host-context(html[data-tvlook]) .pill:focus-within, :host-context(html[data-tvlook]) .ffoot .pill:focus-within { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .55); }
 :host-context(html[data-tvlook]) textarea { font-size: calc(var(--chat-size) * .95); }
 :host-context(html[data-tvlook]) textarea::placeholder { color: var(--chat-text-2); }

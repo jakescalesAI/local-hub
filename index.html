@@ -89,6 +89,9 @@ html.offline .reconnect { opacity: 1; transform: translate(-50%, 0); }
 body[data-tab]:not([data-tab="home"]) .head, body[data-tab]:not([data-tab="home"]) .controls .search, body[data-tab]:not([data-tab="home"]) .nav-title { display: none; }
 /* No top bar on the plug-in tabs (Home, Devices, Vaults…): each has its own controls. Files keeps it for Back and New folder. */
 body[data-tab]:not([data-tab="home"]):not([data-tab="drives"]) #nav { display: none; }
+/* No centred Refresh bar in the dark look: pages keep themselves current. Files shows the bar only for Back and New folder. */
+html:is([data-tvlook], [data-tvtouch]) #refresh { display: none !important; }
+html:is([data-tvlook], [data-tvtouch]) #nav:not(:has(#back:not([hidden]), #newfolder:not([hidden]))) { display: none !important; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 2px 0 14px; }
 .large-title { font: 700 34px/1.12 var(--display); letter-spacing: .011em; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .updated { color: var(--label-2); font-size: 13px; letter-spacing: -0.006em; padding-bottom: 6px; white-space: nowrap; }
