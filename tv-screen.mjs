@@ -34,6 +34,64 @@ export function nalCutter(out) {
   }
 }
 export const nalType = n => n[n[2] === 1 ? 3 : 4] & 31
+
+// The TV's encoder doesn't say that it never sends pictures out of order, so a computer's decoder holds several back in
+// case one comes. Holding them makes the view lag behind, and when the screen goes still and nothing more comes, the last
+// one never shows. lowDelaySps adds that promise to the stream's header: the
+// sequence header (SPS) gets the VUI's bitstream_restriction with max_num_reorder_frames 0, or has its own set to 0.
+class Bits {
+  constructor(b) { this.b = b; this.i = 0 }
+  u(n) { let v = 0; for (; n > 0; n--) { if (this.i >= this.b.length * 8) throw new Error('short'); v = v * 2 + ((this.b[this.i >> 3] >> (7 - (this.i & 7))) & 1); this.i++ } return v }
+  ue() { let z = 0; while (!this.u(1)) if (++z > 31) throw new Error('bad'); return 2 ** z - 1 + this.u(z) }
+  se() { const k = this.ue(); return k & 1 ? (k + 1) / 2 : -k / 2 }
+}
+const unescapeRbsp = b => { const o = []; let z = 0; for (const x of b) { if (z >= 2 && x === 3) { z = 0; continue } o.push(x); z = x === 0 ? z + 1 : 0 } return o }
+const escapeRbsp = b => { const o = []; let z = 0; for (const x of b) { if (z >= 2 && x <= 3) { o.push(3); z = 0 } o.push(x); z = x === 0 ? z + 1 : 0 } return o }
+export function lowDelaySps(nal) {
+  try {
+    const h = nal[2] === 1 ? 3 : 4
+    const rb = unescapeRbsp(nal.subarray(h + 1)), r = new Bits(rb)
+    const profile = r.u(8); r.u(16); r.ue()
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(profile)) {
+      const chroma = r.ue(); if (chroma === 3) r.u(1)
+      r.ue(); r.ue(); r.u(1)
+      if (r.u(1)) for (let i = 0; i < (chroma === 3 ? 12 : 8); i++) if (r.u(1)) { let last = 8, next = 8; for (let j = 0; j < (i < 6 ? 16 : 64); j++) { if (next) next = (last + r.se() + 256) % 256; last = next || last } }
+    }
+    r.ue()
+    const poc = r.ue()
+    if (poc === 0) r.ue(); else if (poc === 1) { r.u(1); r.se(); r.se(); for (let n = r.ue(); n > 0; n--) r.se() }
+    const refs = r.ue(); r.u(1); r.ue(); r.ue()
+    if (!r.u(1)) r.u(1)
+    r.u(1)
+    if (r.u(1)) { r.ue(); r.ue(); r.ue(); r.ue() }
+    let at = r.i, given = null
+    const hasVui = r.u(1)
+    if (hasVui) {
+      if (r.u(1) && r.u(8) === 255) r.u(32)
+      if (r.u(1)) r.u(1)
+      if (r.u(1)) { r.u(4); if (r.u(1)) r.u(24) }
+      if (r.u(1)) { r.ue(); r.ue() }
+      if (r.u(1)) { r.u(32); r.u(32); r.u(1) }
+      const hrd = () => { const n = r.ue(); r.u(8); for (let i = 0; i <= n; i++) { r.ue(); r.ue(); r.u(1) } r.u(20) }
+      const nalHrd = r.u(1); if (nalHrd) hrd()
+      const vclHrd = r.u(1); if (vclHrd) hrd()
+      if (nalHrd || vclHrd) r.u(1)
+      r.u(1)
+      at = r.i
+      // Already there (the TV's says it may hold one back, though it never does): kept, but with none held back.
+      if (r.u(1)) { const f = [r.u(1), r.ue(), r.ue(), r.ue(), r.ue()], reorder = r.ue(), buf = r.ue(); if (reorder === 0) return nal; given = [...f, buf] }
+    }
+    // The bits up to there as they were, then what's new, then the end.
+    const out = [], put = (n, v) => { for (let k = n - 1; k >= 0; k--) out.push(Math.floor(v / 2 ** k) & 1) }, ue = v => { const n = Math.floor(Math.log2(v + 1)); put(n, 0); put(n + 1, v + 1) }
+    for (let i = 0; i < at; i++) out.push((rb[i >> 3] >> (7 - (i & 7))) & 1)
+    if (!hasVui) { put(1, 1); put(8, 0) } // VUI: nothing in it but what follows
+    const [mvOut, perPic, perMb, mvH, mvV, decBuf] = given || [1, 2, 1, 16, 16, Math.max(1, refs)]
+    put(1, 1); put(1, mvOut); ue(perPic); ue(perMb); ue(mvH); ue(mvV); ue(0); ue(decBuf)
+    put(1, 1); while (out.length % 8) out.push(0)
+    const bytes = []; for (let i = 0; i < out.length; i += 8) bytes.push(out.slice(i, i + 8).reduce((v, b) => v * 2 + b, 0))
+    return Buffer.concat([nal.subarray(0, h + 1), Buffer.from(escapeRbsp(bytes))])
+  } catch { return nal }
+}
 const packet = (kind, body) => { const h = Buffer.alloc(5); h[0] = kind; h.writeUInt32BE(body.length, 1); return Buffer.concat([h, body]) }
 const MAX_HELD = 8 * 2 ** 20
 
@@ -53,7 +111,9 @@ export function create({ here }) {
     heldSize = 0
     tell(packet(3, Buffer.alloc(0)))
     const cut = nalCutter(n => {
-      const type = nalType(n), p = packet(1, n)
+      const type = nalType(n)
+      if (type === 7) n = lowDelaySps(n)
+      const p = packet(1, n)
       // Someone who joins later gets everything since the last whole picture.
       if (type === 5) { held = held.filter(x => x.head); heldSize = 0 }
       if (type === 7) { held = []; heldSize = 0 }

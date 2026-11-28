@@ -116,7 +116,7 @@ public class BrowserActivity extends Activity {
                 return scheme == null || !(scheme.equals("http") || scheme.equals("https")); // only web pages, here
             }
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) { tell(true); paintHeader(); }
-            @Override public void onPageFinished(WebView v, String url) { tell(false); paintHeader(); center(); placeCursor(); }
+            @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript("(function(){" + EDIT_JS + "})()", null); tell(false); paintHeader(); center(); placeCursor(); }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { tell(null); paintHeader(); }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -189,9 +189,21 @@ public class BrowserActivity extends Activity {
     }
 
     private boolean told;
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Behind another app (Home on the remote): a computer shouldn't drive a page nobody can see. Going to a page from
+        // the computer brings it back to the front, by LocalHub's usual way of opening it.
+        if (!isFinishing()) gone();
+    }
+
     private void closing() {
         if (told) return;
         told = true;
+        gone();
+    }
+
+    private void gone() {
         final JSONObject o = new JSONObject();
         try { o.put("open", false); } catch (Exception ignored) { }
         new Thread(() -> { try { hub.request("POST", "/api/tv/web/state", null, o.toString().getBytes(StandardCharsets.UTF_8), 4000, null); } catch (Exception ignored) { } }).start();
@@ -562,6 +574,8 @@ public class BrowserActivity extends Activity {
                 if (status == 200 && body.length() > 0) {
                     JSONObject j = new JSONObject(body.toString());
                     after = j.optLong("seq", after);
+                    // A hub that started again doesn't know where this is.
+                    if (j.optBoolean("hello", false)) ui.post(() -> { if (alive && !isFinishing() && hasWindowFocus()) tell(null); });
                     boolean w = j.optBoolean("watch", false);
                     if (w && !watched) { watched = true; io.execute(this::sendFrames); }
                     watched = w;
@@ -594,13 +608,39 @@ public class BrowserActivity extends Activity {
                 break;
             case "key": key(c.optString("key"), c.optBoolean("shift")); break;
             case "text":
-                web.evaluateJavascript("(function(t){var a=document.activeElement;if(!a)return;if(!document.execCommand('insertText',false,t)&&'value' in a){a.value+=t;a.dispatchEvent(new Event('input',{bubbles:true}));}})(" + JSONObject.quote(c.optString("text")) + ")", null);
+                web.evaluateJavascript("(function(t){" + EDIT_JS + "if(!a)return;if(!document.execCommand('insertText',false,t)&&'value' in a){a.value+=t;a.dispatchEvent(new Event('input',{bubbles:true}));}})(" + JSONObject.quote(c.optString("text")) + ")", null);
                 break;
             default: break;
         }
     }
 
+    // The text box a computer is typing in: the one with focus, or the last one that had it (a key from afar can leave the
+    // page without focus). Watching for it is set up on each page. Leaves it in a, or a null.
+    private static final String EDIT_JS =
+        "var ed=function(e){return !!e&&(e.isContentEditable||e.tagName=='TEXTAREA'||(e.tagName=='INPUT'&&!/^(button|submit|checkbox|radio|range|color|file|image|reset|hidden)$/i.test(e.type)));};" +
+        "if(!window.__lhT){window.__lhT=1;document.addEventListener('focusin',function(e){if(ed(e.target))window.__lhEd=e.target;},true);" +
+        "document.addEventListener('pointerdown',function(e){if(!ed(e.target))window.__lhEd=null;},true);}" +
+        "var a=document.activeElement;if(!ed(a)){a=window.__lhEd;if(ed(a)&&document.contains(a))a.focus();else a=null;}";
+
+    // Keys from a computer. In a text box they're done in the page itself (the WebView drops a made-up key there when the TV's
+    // own keyboard isn't up); anywhere else they go to the page as the remote's would.
     private void key(String name, boolean shift) {
+        String js = "(function(k,sh){" + EDIT_JS + "if(!a)return 'native';" +
+            "var kc={Enter:13,Backspace:8,Delete:46,Tab:9,Escape:27,ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,PageUp:33,PageDown:34,Home:36,End:35,' ':32}[k]||0;" +
+            "var o={key:k,code:k==' '?'Space':k,keyCode:kc,which:kc,shiftKey:sh,bubbles:true,cancelable:true};" +
+            "var go=a.dispatchEvent(new KeyboardEvent('keydown',o));" +
+            "if(go){if(k=='Enter'){if(a.tagName=='INPUT'){var f=a.form;if(f){if(f.requestSubmit)f.requestSubmit();else{var b=f.querySelector('[type=submit],button:not([type])');if(b)b.click();else f.submit();}}}" +
+            "else if(!document.execCommand('insertLineBreak'))document.execCommand('insertText',false,'\\n');}" +
+            "else if(k=='Backspace')document.execCommand('delete');else if(k=='Delete')document.execCommand('forwardDelete');" +
+            "else if(k==' ')document.execCommand('insertText',false,' ');else if(k=='Escape')a.blur();" +
+            "else if(/^(ArrowLeft|ArrowRight|Home|End)$/.test(k)&&a.setSelectionRange&&a.selectionStart!=null){var p=a.selectionStart,n=a.value.length;" +
+            "p=k=='ArrowLeft'?Math.max(0,p-1):k=='ArrowRight'?Math.min(n,p+1):k=='Home'?0:n;try{a.setSelectionRange(p,p);}catch(x){}}" +
+            "else return 'native';}" +
+            "a.dispatchEvent(new KeyboardEvent('keyup',o));return 'done';})(" + JSONObject.quote(name) + "," + shift + ")";
+        web.evaluateJavascript(js, r -> { if (r != null && r.contains("native")) nativeKey(name, shift); });
+    }
+
+    private void nativeKey(String name, boolean shift) {
         int code;
         switch (name) {
             case "Enter": code = KeyEvent.KEYCODE_ENTER; break;

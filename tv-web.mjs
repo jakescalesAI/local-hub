@@ -73,14 +73,18 @@ export function create() {
 
     if (p === '/api/tv/web/next' && req.method === 'GET') {
       polledAt = Date.now()
+      // A hub that started again while the TV's browser was open: it's open (only an open one asks), and it's asked to
+      // say where it is (hello; LocalHub 1.0.25 on the TV).
+      const hello = !state.at
+      if (hello) state = { open: true }
       const after = Number(url.searchParams.get('after'))
       const pick = () => {
         const n = Number.isInteger(after) && after >= 0 && after <= seq ? after : seq
-        return { seq, cmds: cmds.filter(x => x.seq > n).map(x => x.c), watch: Date.now() - watchedAt < WATCH_MS }
+        return { seq, cmds: cmds.filter(x => x.seq > n).map(x => x.c), watch: Date.now() - watchedAt < WATCH_MS, ...(hello ? { hello } : {}) }
       }
       let out = pick()
       // A hub that restarted counts from 0 again: the TV starts over from now.
-      if (!Number.isInteger(after) || after > seq) return send(res, 200, { seq, cmds: [], watch: out.watch }), true
+      if (!Number.isInteger(after) || after > seq) return send(res, 200, { seq, cmds: [], watch: out.watch, ...(hello ? { hello } : {}) }), true
       if (!out.cmds.length) {
         const wait = Math.min(WAIT_MS, Math.max(0, Number(url.searchParams.get('wait') || 0) * 1000))
         await new Promise(done => {

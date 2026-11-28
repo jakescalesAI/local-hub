@@ -66,3 +66,22 @@ test('a computer drives the TV browser, and sees it', async () => {
     assert.equal((await j(base, '/api/tv/web/cmd', { type: 'reload' })).status, 409)
   } finally { close() }
 })
+
+test('a hub that started again takes an open TV browser as open, and asks where it is', async () => {
+  const { base, close } = await serve()
+  try {
+    // The TV's browser, polling as it was before the restart (its last count is ahead of this hub's).
+    const first = await (await j(base, '/api/tv/web/next?after=40&wait=0')).json()
+    assert.equal(first.hello, true)
+    const st = await (await j(base, '/api/tv/web/status')).json()
+    assert.equal(st.live, true)
+    assert.equal((await j(base, '/api/tv/web/cmd', { type: 'reload' })).status, 200)
+    // It says where it is: no more asking.
+    await j(base, '/api/tv/web/state', { open: true, url: 'https://example.com/' })
+    assert.equal((await (await j(base, `/api/tv/web/next?after=${first.seq}&wait=0`)).json()).hello, undefined)
+    // Behind another app it says it's gone, and stays gone while it keeps listening.
+    await j(base, '/api/tv/web/state', { open: false })
+    await j(base, `/api/tv/web/next?after=${first.seq}&wait=0`)
+    assert.equal((await (await j(base, '/api/tv/web/status')).json()).live, false)
+  } finally { close() }
+})
