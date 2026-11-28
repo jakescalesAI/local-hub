@@ -78,7 +78,10 @@ export function create() {
       // say where it is (hello; LocalHub 1.0.25 on the TV).
       const hello = !state.at
       if (hello) state = { open: true }
-      const after = Number(url.searchParams.get('after'))
+      // No count yet (a browser just opened): from now. (Number(null) is 0, which would replay the last 15 s, a
+      // "close" among them, and the new browser closed itself as it opened.)
+      const rawAfter = url.searchParams.get('after')
+      const after = rawAfter === null || rawAfter === '' ? NaN : Number(rawAfter)
       const pick = () => {
         const n = Number.isInteger(after) && after >= 0 && after <= seq ? after : seq
         return { seq, cmds: cmds.filter(x => x.seq > n).map(x => x.c), watch: Date.now() - watchedAt < WATCH_MS, ...(hello ? { hello } : {}) }
@@ -130,7 +133,10 @@ export function create() {
       const was = Date.now() - watchedAt < WATCH_MS
       watchedAt = Date.now()
       if (!was) for (const w of [...waiters]) w() // the TV hears at once that someone has started watching
-      const after = Number(url.searchParams.get('after')) || 0
+      // No count yet (a browser just opened): from now. (Number(null) is 0, which would replay the last 15 s, a
+      // "close" among them, and the new browser closed itself as it opened.)
+      const rawAfter = url.searchParams.get('after')
+      const after = rawAfter === null || rawAfter === '' ? NaN : Number(rawAfter) || 0
       if (frame.n <= after || !frame.jpg) await new Promise(done => {
         const fin = () => { clearTimeout(t); frameWaiters.delete(fin); done() }
         const t = setTimeout(fin, 10_000)

@@ -102,3 +102,19 @@ test('a TV browser that was killed (it stops asking) isn\'t taken as open', asyn
     assert.equal((await (await j(base, '/api/tv/web/cmd', { type: 'go', url: 'example.com' })).json()).opened, true)
   } finally { close() }
 })
+
+test('a browser that just opened does not get the commands meant for the one before (a "close" would shut it)', async () => {
+  const { base, close } = await serve()
+  try {
+    const first = await (await j(base, '/api/tv/web/next?wait=0')).json()
+    await j(base, '/api/tv/web/state', { open: true, url: 'https://example.com/' })
+    const waiting = j(base, `/api/tv/web/next?after=${first.seq}&wait=5`).then(r => r.json())
+    await new Promise(r => setTimeout(r, 100))
+    await j(base, '/api/tv/web/cmd', { type: 'close' })
+    await waiting
+    await j(base, '/api/tv/web/state', { open: false })
+    // The next browser asks with no count.
+    const fresh = await (await j(base, '/api/tv/web/next?wait=0')).json()
+    assert.deepEqual(fresh.cmds, [])
+  } finally { close() }
+})

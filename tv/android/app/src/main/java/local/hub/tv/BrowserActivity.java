@@ -261,6 +261,21 @@ public class BrowserActivity extends Activity {
         }
     };
 
+    // Pushing at the top (or left) edge of a page the WebView says can still scroll that way, but which doesn't move
+    // (Wikipedia's search page after its keyboard): after a third of a second the header (or sidebar) opens anyway.
+    private long stuckY, stuckX;
+    private int lastScrollY, lastScrollX;
+    private boolean stuck(boolean vertical) {
+        long t = SystemClock.uptimeMillis();
+        int v = vertical ? web.getScrollY() : web.getScrollX();
+        if (vertical) {
+            if (stuckY == 0 || v != lastScrollY) { lastScrollY = v; stuckY = t; return false; }
+            return t - stuckY > 330;
+        }
+        if (stuckX == 0 || v != lastScrollX) { lastScrollX = v; stuckX = t; return false; }
+        return t - stuckX > 330;
+    }
+
     private void startLoop() {
         center();
         if (looping) return;
@@ -282,7 +297,7 @@ public class BrowserActivity extends Activity {
         if (ny < edge) {
             ny = edge;
             if (dy < 0) {
-                if (web.canScrollVertically(-1)) wheel(0, -Math.max(8f, speed * dt * 1.6f));
+                if (web.canScrollVertically(-1) && !stuck(true)) wheel(0, -Math.max(8f, speed * dt * 1.6f));
                 else { stopMoving(); openHeader(); return; }
             }
         } else if (ny > h - edge) {
@@ -292,13 +307,15 @@ public class BrowserActivity extends Activity {
         if (nx < edge) {
             nx = edge;
             if (dx < 0) {
-                if (web.canScrollHorizontally(-1)) wheel(-Math.max(8f, speed * dt * 1.6f), 0);
+                if (web.canScrollHorizontally(-1) && !stuck(false)) wheel(-Math.max(8f, speed * dt * 1.6f), 0);
                 else { stopMoving(); openRail(); return; }
             }
         } else if (nx > w - edge) {
             nx = w - edge;
             if (dx > 0) wheel(Math.max(8f, speed * dt * 1.6f), 0);
         }
+        if (ny > edge) stuckY = 0;
+        if (nx > edge) stuckX = 0;
         cx = nx; cy = ny;
         placeCursor();
         long t = SystemClock.uptimeMillis();
