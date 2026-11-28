@@ -92,7 +92,8 @@ public class BrowserActivity extends Activity {
         root.setBackgroundColor(Color.BLACK);
 
         web = new WebView(this);
-        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // No layer of its own: the window is already drawn by the GPU, and on Android 7 a WebView in a hardware layer draws
+        // blank into the laptop's picture (sendFrames).
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -613,7 +614,7 @@ public class BrowserActivity extends Activity {
     /** Pictures of the screen, about eight a second, for as long as a computer watches. PixelCopy is the GPU's copy, so the
      *  page itself keeps its frame rate, and a playing video is in the picture too. */
     private void sendFrames() {
-        final Bitmap[] bmp = {Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888)};
+        final Bitmap[] bmp = {Bitmap.createBitmap(android.os.Build.VERSION.SDK_INT >= 26 ? 960 : 800, android.os.Build.VERSION.SDK_INT >= 26 ? 540 : 450, Bitmap.Config.ARGB_8888)};
         try {
             while (alive && watched && !Thread.currentThread().isInterrupted()) {
                 long started = SystemClock.uptimeMillis();
@@ -622,8 +623,18 @@ public class BrowserActivity extends Activity {
                 ui.post(() -> {
                     try {
                         if (root.getWidth() == 0) throw new IllegalStateException();
-                        PixelCopy.request(getWindow(), bmp[0], r -> { synchronized (lock) { ok[0] = r == PixelCopy.SUCCESS; ok[1] = true; lock.notifyAll(); } }, ui);
-                    } catch (Exception e) { synchronized (lock) { ok[1] = true; lock.notifyAll(); } }
+                        if (android.os.Build.VERSION.SDK_INT >= 26) {
+                            PixelCopy.request(getWindow(), bmp[0], r -> { synchronized (lock) { ok[0] = r == PixelCopy.SUCCESS; ok[1] = true; lock.notifyAll(); } }, ui);
+                        } else {
+                            // Fire OS 6 (Android 7.1) has no PixelCopy of a window: the view tree drawn into the small picture
+                            // instead, cursor and all. A video's own surface isn't in it, but the page around it is.
+                            Canvas c = new Canvas(bmp[0]);
+                            c.drawColor(Color.BLACK);
+                            c.scale(bmp[0].getWidth() / (float) root.getWidth(), bmp[0].getHeight() / (float) root.getHeight());
+                            root.draw(c);
+                            synchronized (lock) { ok[0] = true; ok[1] = true; lock.notifyAll(); }
+                        }
+                    } catch (Throwable e) { synchronized (lock) { ok[1] = true; lock.notifyAll(); } }
                 });
                 synchronized (lock) { long until = SystemClock.uptimeMillis() + 1000; while (!ok[1] && SystemClock.uptimeMillis() < until) lock.wait(200); }
                 if (ok[0]) {
@@ -631,10 +642,11 @@ public class BrowserActivity extends Activity {
                     bmp[0].compress(Bitmap.CompressFormat.JPEG, 72, out);
                     hub.request("POST", "/api/tv/web/frame", "image/jpeg", out.toByteArray(), 4000, null);
                 }
-                long rest = 125 - (SystemClock.uptimeMillis() - started);
+                // Drawn on the TV's own thread before Android 8, so fewer a second there: the page on the TV stays smooth.
+                long rest = (android.os.Build.VERSION.SDK_INT >= 26 ? 125 : 200) - (SystemClock.uptimeMillis() - started);
                 if (rest > 0) Thread.sleep(rest);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         } finally {
             bmp[0].recycle();
         }

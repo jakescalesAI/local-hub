@@ -118,8 +118,9 @@ export function create() {
       return send(res, 200, { ok: true, watch: Date.now() - watchedAt < WATCH_MS }), true
     }
     if (p === '/api/tv/web/frame' && req.method === 'GET') {
+      const was = Date.now() - watchedAt < WATCH_MS
       watchedAt = Date.now()
-      for (const w of [...waiters]) w() // the TV hears at once that someone is watching
+      if (!was) for (const w of [...waiters]) w() // the TV hears at once that someone has started watching
       const after = Number(url.searchParams.get('after')) || 0
       if (frame.n <= after || !frame.jpg) await new Promise(done => {
         const fin = () => { clearTimeout(t); frameWaiters.delete(fin); done() }

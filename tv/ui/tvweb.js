@@ -27,6 +27,7 @@ const CSS = `
 #tvweb .tw-screen { max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; width: 100%; object-fit: contain; background: #000; cursor: pointer; user-select: none; -webkit-user-drag: none; outline: 0; }
 #tvweb .tw-wait { position: absolute; inset: 0; display: grid; place-items: center; color: #9a9ca5; font-size: 16px; text-align: center; padding: 24px; pointer-events: none; }
 #tvweb .tw-wait[hidden] { display: none; }
+#tvweb .tw-screen:not([src]) { visibility: hidden; }
 #tvweb .tw-take { padding: 0 16px; width: auto !important; height: 34px !important; background: #2a2b31 !important; font: 600 13px Inter, system-ui, sans-serif; white-space: nowrap; }
 .tw-send { position: fixed; right: 18px; top: 18px; z-index: 19; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 12px; height: 40px; border: 0; border-radius: 99px; background: #23406f; color: #e6efff; font: 600 14px Inter, system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
 .tw-send:hover { background: #2c4f88; } .tw-send svg { width: 20px; height: 20px; } .tw-send[hidden] { display: none; }
