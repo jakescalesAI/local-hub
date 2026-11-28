@@ -167,9 +167,12 @@ public class BrowserActivity extends Activity {
         else if (web.getUrl() == null) web.loadUrl(HOME);
     }
 
+    private volatile boolean shown;
+
     @Override
     protected void onResume() {
         super.onResume();
+        shown = true;
         web.onResume();
         tell(null);
     }
@@ -198,6 +201,7 @@ public class BrowserActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        shown = false;
         // Behind another app (Home on the remote): a computer shouldn't drive a page nobody can see. Going to a page from
         // the computer brings it back to the front, by LocalHub's usual way of opening it.
         if (!isFinishing()) gone();
@@ -607,7 +611,7 @@ public class BrowserActivity extends Activity {
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setPadding(0, 56, 0, 56);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0xF00A0C12, 0xE612141B });
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0xFC0B0D13, 0xF814161C });
         bg.setCornerRadii(new float[] { 0, 0, 40, 40, 40, 40, 0, 0 });
         rail.setBackground(bg);
         rail.setElevation(24f);
@@ -789,7 +793,7 @@ public class BrowserActivity extends Activity {
     private void tell(Boolean loading) {
         final JSONObject o = new JSONObject();
         try {
-            o.put("open", true);
+            o.put("open", shown); // behind another app it says it's gone, even when a page finishes loading there
             o.put("url", web.getUrl() == null ? "" : web.getUrl());
             o.put("title", web.getTitle() == null ? "" : web.getTitle());
             o.put("canBack", web.canGoBack());
