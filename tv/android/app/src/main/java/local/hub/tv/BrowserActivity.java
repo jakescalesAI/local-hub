@@ -336,9 +336,10 @@ public class BrowserActivity extends Activity {
         ui.postDelayed(() -> web.evaluateJavascript("(function(){" + EDIT_JS + "return a&&a===document.activeElement?'edit':'';})()", r -> {
             if (r == null || !r.contains("edit")) return;
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm == null || imm.isActive(web) && isKeyboardUp()) return;
+            if (imm == null || isKeyboardUp()) return;
             web.requestFocus();
-            imm.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT);
+            imm.restartInput(web);
+            imm.showSoftInput(web, 0);
         }), 180);
     }
 

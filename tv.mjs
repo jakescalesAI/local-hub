@@ -54,6 +54,7 @@ const TYPES = new Set(['launch', 'input', 'home', 'saver', 'sleep', 'say', 'answ
 // The remote from a computer is for now: one that waited (the TV was asleep) is dropped, never played back later.
 const NOW_ONLY = new Set(['key', 'tap', 'type', 'mirror'])
 const NOW_TTL = 4000
+const START_GRACE = 10e3
 const KEYS = new Set(['left', 'right', 'up', 'down', 'enter', 'back', 'home', 'menu', 'rew', 'ff', 'ai'])
 const MAX_MIRROR = 3 * 2 ** 20
 const MAX_ART = 600 * 1024
@@ -133,7 +134,12 @@ export function create({ here }) {
       lastPoll = Date.now()
       if (url.searchParams.get('tv') === '1') lastTvPoll = lastPoll
       const after = url.searchParams.get('after')
-      if (after == null || after === '') return send(res, 200, { seq }), true
+      // The TV page starting (just installed, reloaded, LocalHub opened): from now, but what a computer sent in the last
+      // few seconds is for it too (it was sent to wake it). The remote's keys and taps are only for now.
+      if (after == null || after === '') {
+        const fresh = commands.find(c => Date.now() - c.at < START_GRACE && !NOW_ONLY.has(c.command.type))
+        return send(res, 200, { seq: fresh ? fresh.seq - 1 : seq }), true
+      }
       const n = Number(after)
       if (!Number.isInteger(n) || n < 0) return send(res, 400, { error: 'after must be a whole number' }), true
       // A number from before the hub restarted (it counts from 0 again): from the start of this hub's count, or the TV
