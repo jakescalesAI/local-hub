@@ -116,7 +116,7 @@ public class BrowserActivity extends Activity {
                 return scheme == null || !(scheme.equals("http") || scheme.equals("https")); // only web pages, here
             }
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) { tell(true); paintHeader(); }
-            @Override public void onPageFinished(WebView v, String url) { tell(false); paintHeader(); }
+            @Override public void onPageFinished(WebView v, String url) { tell(false); paintHeader(); center(); placeCursor(); }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { tell(null); paintHeader(); }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -126,14 +126,17 @@ public class BrowserActivity extends Activity {
                 if (fullView != null) { done.onCustomViewHidden(); return; }
                 fullView = view; fullDone = done;
                 root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+                cursor.setVisibility(View.INVISIBLE);
                 cursor.bringToFront();
             }
             @Override public void onHideCustomView() { leaveFull(); }
         });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
+        // A small view the GPU slides about: moving it repaints nothing (a full-screen one repainted 1920x1080 on every step).
         cursor = new Cursor(this);
-        root.addView(cursor, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(cursor, new FrameLayout.LayoutParams(CURSOR, CURSOR, Gravity.TOP | Gravity.START));
+        cursor.setVisibility(View.INVISIBLE);
 
         buildHeader();
         buildRail();
@@ -203,17 +206,24 @@ public class BrowserActivity extends Activity {
             ring.setShadowLayer(8f, 0, 2f, 0x99000000);
             dot.setColor(0xCCFFFFFF);
             dot.setShadowLayer(6f, 0, 1f, 0x88000000);
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null); // the shadows
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null); // the shadows: a 64 px picture, drawn once, then only moved
         }
         @Override protected void onDraw(Canvas c) {
-            if (cx < 0 || fullView != null && !moving()) return;
-            float r = 22f * press;
-            c.drawCircle(cx, cy, r, ring);
-            c.drawCircle(cx, cy, 6f, dot);
+            float m = CURSOR / 2f, r = 22f * press;
+            c.drawCircle(m, m, r, ring);
+            c.drawCircle(m, m, 6f, dot);
         }
     }
 
     private boolean moving() { return up || down || left || right; }
+
+    private static final int CURSOR = 64;
+    private void placeCursor() {
+        if (cx < 0) return;
+        cursor.setTranslationX(cx - CURSOR / 2f);
+        cursor.setTranslationY(cy - CURSOR / 2f);
+        if (cursor.getVisibility() != View.VISIBLE && (fullView == null || moving())) cursor.setVisibility(View.VISIBLE);
+    }
 
     private void center() {
         if (cx < 0 && root.getWidth() > 0) { cx = root.getWidth() / 2f; cy = root.getHeight() / 2f; }
@@ -269,9 +279,9 @@ public class BrowserActivity extends Activity {
             if (dx > 0) wheel(Math.max(8f, speed * dt * 1.6f), 0);
         }
         cx = nx; cy = ny;
-        cursor.invalidate();
+        placeCursor();
         long t = SystemClock.uptimeMillis();
-        if (t - hoverAt > 60) { hoverAt = t; hover(); }
+        if (t - hoverAt > 120) { hoverAt = t; hover(); }
     }
 
     private void stopMoving() { up = down = left = right = false; looping = false; }
@@ -293,7 +303,7 @@ public class BrowserActivity extends Activity {
 
     private void click() {
         center();
-        cursor.press = 0.7f; cursor.invalidate();
+        cursor.press = 0.7f; cursor.invalidate(); placeCursor();
         ui.postDelayed(() -> { cursor.press = 1f; cursor.invalidate(); }, 140);
         long t = SystemClock.uptimeMillis();
         float x = cx, y = cy;
@@ -418,7 +428,7 @@ public class BrowserActivity extends Activity {
         if (imm != null) imm.hideSoftInputFromWindow(address.getWindowToken(), 0);
         header.animate().alpha(0f).translationY(-40f).setDuration(140).withEndAction(() -> header.setVisibility(View.GONE)).start();
         web.requestFocus();
-        if (cy < 140) { cy = 160; cursor.invalidate(); }
+        if (cy < 140) { cy = 160; placeCursor(); }
     }
 
     private void buildRail() {
@@ -459,7 +469,7 @@ public class BrowserActivity extends Activity {
         if (!railOpen()) return;
         rail.animate().alpha(0f).translationX(-60f).setDuration(140).withEndAction(() -> rail.setVisibility(View.GONE)).start();
         web.requestFocus();
-        if (cx < 120) { cx = 140; cursor.invalidate(); }
+        if (cx < 120) { cx = 140; placeCursor(); }
     }
 
     private void toLocalHub(String place) {
@@ -570,10 +580,10 @@ public class BrowserActivity extends Activity {
             case "forward": if (web.canGoForward()) web.goForward(); break;
             case "reload": web.reload(); break;
             case "close": finish(); break;
-            case "move": cx = (float) c.optDouble("x", 0.5) * w; cy = (float) c.optDouble("y", 0.5) * h; cursor.invalidate(); hover(); break;
-            case "tap": cx = (float) c.optDouble("x", 0.5) * w; cy = (float) c.optDouble("y", 0.5) * h; cursor.invalidate(); closeHeader(); closeRail(); click(); break;
+            case "move": cx = (float) c.optDouble("x", 0.5) * w; cy = (float) c.optDouble("y", 0.5) * h; placeCursor(); hover(); break;
+            case "tap": cx = (float) c.optDouble("x", 0.5) * w; cy = (float) c.optDouble("y", 0.5) * h; placeCursor(); closeHeader(); closeRail(); click(); break;
             case "scroll":
-                if (c.has("x")) { cx = (float) c.optDouble("x") * w; cy = (float) c.optDouble("y") * h; cursor.invalidate(); }
+                if (c.has("x")) { cx = (float) c.optDouble("x") * w; cy = (float) c.optDouble("y") * h; placeCursor(); }
                 wheel(c.optInt("dx"), c.optInt("dy"));
                 break;
             case "key": key(c.optString("key"), c.optBoolean("shift")); break;

@@ -17,7 +17,7 @@
 import * as Stream from "./stream.js?v=12";
 import * as Panel from "./panel.js?v=16";
 import * as Clock from "./clock.js?v=5";
-import * as Wg from "./widgets.js?v=22";
+import * as Wg from "./widgets.js?v=23";
 import * as Files from "./files.js?v=2";
 import { createLock } from "./lock.js?v=2";
 import * as Remote from "./remote.js?v=5";
@@ -117,6 +117,7 @@ const S = {
   launched: null,
 };
 let ITEMS = [];
+let DESK_OF = new Map(); // a Favorites tile that is one of the computer's favorites -> its id there (desk.mjs)
 let FAVS = []; // the Favorites row: apps you picked (tv.favorites), or one tile saying how
 let APPS = [];
 let INPUTS = [];
@@ -192,7 +193,11 @@ async function syncHub() {
     let r = early ? await early : null;
     if (!r?.ok) r = await fetch("/api/hub/settings", { cache: "no-store" });
     if (!r.ok) throw new Error(String(r.status));
-    takeSettings(await r.json());
+    // The computer's Home favorites too (desk.mjs): the TV's Favorites row starts with the same ones, so the two match.
+    const [s, d] = await Promise.all([r.json(), fetch("/api/desk", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null)]);
+    if (d) s.__desk = { apps: (d.apps || []).map((a) => ({ id: a.id, name: a.name, url: a.url || "" })), favorites: d.favorites || [] };
+    else if (SETTINGS?.__desk) s.__desk = SETTINGS.__desk;
+    takeSettings(s);
     HUB.on = true;
   } catch {
     HUB.on = false;
@@ -208,7 +213,7 @@ async function syncHub() {
    tv.hidden) and how it scrolls (scroll.tv). */
 function takeSettings(next) {
   const look = (s) => JSON.stringify([s?.style, s?.wallpaper, s?.widgets?.tv]);
-  const grid = (s) => JSON.stringify([s?.tv?.apps, s?.tv?.hidden, s?.tv?.favorites, s?.scroll?.tv, s?.sites]);
+  const grid = (s) => JSON.stringify([s?.tv?.apps, s?.tv?.hidden, s?.tv?.favorites, s?.scroll?.tv, s?.sites, s?.__desk]);
   const saver = (s) => JSON.stringify(s?.tv?.saver || null);
   const lookChanged = look(next) !== look(SETTINGS);
   const gridChanged = grid(next) !== grid(SETTINGS);
@@ -329,7 +334,19 @@ function loadItems() {
     ];
   S.i = clamp(S.i, 0, ITEMS.length - 1);
   const favIds = Array.isArray(SETTINGS?.tv?.favorites) ? SETTINGS.tv.favorites : [];
-  const picked = favIds.map((id) => APPS.find((a) => a.id === id)).filter(Boolean);
+  // The computer's favorites first, in its order: the TV's own app of the same name (YouTube, Netflix), or else the website,
+  // which opens in the TV's browser. Then the TV's own favorites that the computer doesn't have (Disney+ on the TV only).
+  const desk = SETTINGS?.__desk;
+  DESK_OF = new Map();
+  const fromDesk = IN_HUB && !PREVIEW ? (desk?.favorites || []).map((id) => {
+    const a = (desk.apps || []).find((x) => x.id === id);
+    if (!a) return null;
+    const it = APPS.find((x) => nameKey(x.name) === nameKey(a.name))
+      || (/^https?:/.test(a.url) ? { id: `desk:${a.id}`, kind: "site", name: a.name, url: a.url, bg: "#ffffff", fg: "#111215", letter: a.name.slice(0, 1).toUpperCase(), siteIcon: `/api/hub/site-icon?url=${encodeURIComponent(a.url)}`, wordmark: wordmarkFor(a.name) } : null);
+    if (it) DESK_OF.set(it.id, a.id);
+    return it;
+  }).filter(Boolean) : [];
+  const picked = [...new Set([...fromDesk, ...favIds.map((id) => APPS.find((a) => a.id === id)).filter(Boolean)])];
   // The row: widgets, sort and search first, then your favorites, then the + card (always last).
   FAVS = IN_HUB && !PREVIEW
     ? [{ id: "ctl:sort", kind: "ctl", name: "Sort apps" }, { id: "ctl:search", kind: "ctl", name: "Search" }, ...picked, { id: "favadd", kind: "favadd", name: "Add a favorite" }]
@@ -341,7 +358,7 @@ const hasFavs = () => FAVS.length > 0;
 const isPicked = (it) => Boolean(it && it.kind !== "ctl" && it.kind !== "favadd");
 // Where Home lands in the row: your first favorite, or the + card when there are none.
 const favStart = () => Math.max(0, FAVS.findIndex((x) => isPicked(x) || x.kind === "favadd"));
-const isFav = (it) => Boolean(it && (SETTINGS?.tv?.favorites || []).includes(it.id));
+const isFav = (it) => Boolean(it && ((SETTINGS?.tv?.favorites || []).includes(it.id) || DESK_OF.has(it.id)));
 // What the remote is on: a Favorites tile or an app tile.
 const focused = () => (S.zone === "favs" ? FAVS[S.f] : ITEMS[S.i]);
 
@@ -1187,7 +1204,8 @@ function paintTiles() {
 /* ── the home screen's widgets (top right) and the widget panel (the row's widgets button) ── */
 // Home's widgets (widgets.js, the same on the computer and the web), at the top right. Where the remote can stop: each widget,
 // or the buttons of one that has some.
-const BOARD = Wg.createBoard({ screen: "tv", changed: () => { paintHomeWidgets(); paintClock(); if (S.overlay === "wdetail" && WD.k) drawWidget(); }, music: () => MEDIA });
+// The same widgets as the computer's Home (the board's "desk" list), drawn the TV's way: one list, so the two always match.
+const BOARD = Wg.createBoard({ screen: "tv", from: "desk", changed: () => { paintHomeWidgets(); paintClock(); if (S.overlay === "wdetail" && WD.k) drawWidget(); }, music: () => MEDIA });
 const SBOARD = Wg.createBoard({ screen: "saver", changed: () => { if (S.overlay === "saver") paintSaverHud(); }, music: () => MEDIA });
 const boardHTML = () => (BOARD.ready() ? BOARD.html() : Wg.drawItem({ k: "m", id: "music", size: "w" }, { music: MEDIA }));
 setInterval(() => {
@@ -3281,8 +3299,13 @@ function tileMenuKey(name) {
   const favs = SETTINGS?.tv?.favorites || [];
   if (act === "fav") return saveTv({ favorites: [...favs.filter((x) => x !== it.id), it.id] }, `Added ${it.name} to Favorites`);
   if (act === "unfav") {
-    if (S.zone === "favs" && S.f >= favs.length - 1) S.f = Math.max(0, S.f - 1);
-    return saveTv({ favorites: favs.filter((x) => x !== it.id) }, `Removed ${it.name} from Favorites`);
+    if (S.zone === "favs" && S.f >= FAVS.length - 2) S.f = Math.max(0, S.f - 1);
+    // One of the computer's favorites comes off there too: it's the same row.
+    const dk = DESK_OF.get(it.id);
+    const off = dk && SETTINGS?.__desk
+      ? fetch("/api/desk", { method: "POST", headers: { "content-type": "application/json", "x-hub": "1" }, body: JSON.stringify({ favorites: SETTINGS.__desk.favorites.filter((x) => x !== dk) }) }).catch(() => {})
+      : Promise.resolve();
+    return off.then(() => saveTv({ favorites: favs.filter((x) => x !== it.id) }, `Removed ${it.name} from Favorites`));
   }
   const howToMove = S.touch ? "Tap where it should go" : "Move it with the arrows, then press OK";
   if (act === "move") { S.moving = it.id; paintMoving(); return toast(howToMove); }

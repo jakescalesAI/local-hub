@@ -178,7 +178,8 @@ export function drawItem(it, D, edit, phone, place, sizes) {
   return `<div class="wg-i z-${z} w-${it.id}${w.bare ? " bare" : ""}${place === null ? " nofit" : ""}"${place ? ` style="grid-area:${place[1]}/${place[0]}/span ${place[3]}/span ${place[2]}"` : ""} data-k="${it.k}" data-wid="${it.id}"${edit ? ' draggable="true"' : ` role="group" tabindex="0" aria-label="${esc(w.label)}"`}>${body}${tools}</div>`;
 }
 /** A screen's board: keeps the list and its data fresh, and says when there is something new to draw. */
-export function createBoard({ screen, changed, music }) {
+export function createBoard({ screen, changed, music, from }) {
+  const keep = from || screen; // the board list it reads and saves: another screen's, to share it
   const D = {}, at = {}, busy = {};
   let items = null, stamp = 0, posting = 0;
   const fits = () => { const l = list(), p = pack(l, screen); return l.filter((x) => p.at.has(x.k)); };
@@ -196,7 +197,7 @@ export function createBoard({ screen, changed, music }) {
       // Another month was turned to while this one was on its way.
       if (typeof src === "function" && src().replace(/T[^&]*/g, "") !== path.replace(/T[^&]*/g, "")) { busy[id] = 0; return void ask(id); }
       if (id === "music") D.music_ = v; else if (v || D[id] === undefined) D[id] = v;
-      if (id === "board" && v && !posting) items = v.screens?.[screen] || [];
+      if (id === "board" && v && !posting) items = v.screens?.[keep] || [];
       changed?.();
     } catch { /* as it was */ }
     busy[id] = 0;
@@ -217,7 +218,7 @@ export function createBoard({ screen, changed, music }) {
     ask,
     /** Everything its widgets show, once: the opening waits for it. */
     async warm() { await ask("board"); await Promise.all([...new Set(fits().flatMap((it) => W[it.id]?.needs?.(it.size) || []))].filter((n) => SOURCES[n] && n !== "board").map((n) => ask(n))); },
-    async set(next) { items = next; posting++; changed?.(); const r = await post({ screen, items: next }); posting--; if (r) D.board = r; changed?.(); return !!r; },
+    async set(next) { items = next; posting++; changed?.(); const r = await post({ screen: keep, items: next }); posting--; if (r) D.board = r; changed?.(); return !!r; },
     async data(d) { const r = await post({ data: d }); if (r) { D.board = r; changed?.(); } return !!r; },
     async calPost(p, body) { const r = await fetch(`/api/calendar/${p}`, { method: "POST", headers: { "content-type": "application/json", "x-hub": "1" }, body: JSON.stringify(body) }).catch(() => null); CAL.err = r?.ok ? "" : (await r?.json?.().catch(() => null))?.error || "LocalHub didn’t answer"; await ask("cal"); changed?.(); return !!r?.ok; },
     /** Adds what was typed full screen to the day picked there. */
