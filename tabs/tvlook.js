@@ -55,14 +55,15 @@ ${R} .hc-panel.sty { top: 0; right: 0; bottom: 0; width: 480px; border-radius: 3
 .sty-fonts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } .sty-fonts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; height: 94px; border: 0; border-radius: 20px; background: rgba(255, 255, 255, .07); color: rgba(255, 255, 255, .64); font: 600 13px var(--font); } .sty-fonts b { font-size: 30px; line-height: 1; font-weight: 650; color: #fff; } .sty-fonts button:hover { background: rgba(255, 255, 255, .12); } .sty-fonts button.on { background: #f2f2f5; color: rgba(0, 0, 0, .6); } .sty-fonts button.on b { color: #000; }
 .sty-mats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } .sty-mats button { padding: 0; border: 0; background: none; color: rgba(255, 255, 255, .64); font: 600 13.5px var(--font); } .sty-mats i { display: grid; place-items: center; height: 84px; margin-bottom: 8px; border-radius: 20px; background: var(--sty-wall, linear-gradient(140deg, #3a7bd5, #6a3fb5)) center / cover; overflow: hidden; } .sty-mats i::before { content: ""; width: 62%; height: 56%; border-radius: 13px; background: #1d1e23; } .sty-mats [data-v="glass"] i::before { background: rgba(29, 30, 35, .5); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); } .sty-mats [data-v="outline"] i::before { background: rgba(0, 0, 0, .15); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .8); } .sty-mats .on { color: #fff; } .sty-mats .on i { box-shadow: 0 0 0 3px #fff; }
 .sty .sty-card { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding: 8px 20px; border-radius: 22px; background: rgba(255, 255, 255, .06); } .sty .hc-line { min-height: 54px; padding: 6px 0 !important; border: 0 !important; font-size: 15.5px; font-weight: 600; } .sty .hc-line .seg { width: 252px; flex: none; } .sty .hc-range { flex: none; width: 200px; } .sty .sty-foot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .sty .sty-foot .hc-btn { margin: 0 !important; height: 46px; border-radius: 23px; font-size: 14.5px; }
-${R} #tvrail img { width: 44px; height: 44px; border-radius: 12px; }
+${R} #tvrail img { width: 44px; height: 44px; border-radius: 12px; } ${R} #tvrail button.logo { width: 56px; height: 62px; border-radius: 16px; } ${R} #tvrail button.logo:hover { background: none; transform: scale(1.04); } ${R} #tvrail button.logo { transition: transform .2s var(--ease, ease); } ${R} #tvrail button.logo::after { bottom: 0; }
 ${R} #tvrail .mid { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
 ${R} #tvrail button { position: relative; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: rgba(255, 255, 255, .72); transition: background .15s, color .15s; }
 ${R} #tvrail svg { width: 27px; height: 27px; }
 ${R} #tvrail button:hover { background: var(--ui-fill); color: #fff; }
 ${R} #tvrail button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 ${R} #tvrail button.on { color: #fff; }
-${R} #tvrail button.on::after { content: ""; position: absolute; bottom: 3px; width: 26px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .5); }
+${R} #tvrail button::after { content: ""; position: absolute; bottom: 3px; width: 26px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .5); opacity: 0; transform: scaleX(.2); transition: opacity .22s ease, transform .28s cubic-bezier(.2, .8, .2, 1); pointer-events: none; }
+${R} #tvrail button.on::after { opacity: 1; transform: none; }
 ${R} #tvrail button span { display: none; }
 #tvback2 { display: none; } ${R} #tvback2 { display: block; position: fixed; z-index: 11; left: 0; top: 0; bottom: 0; width: calc(var(--tvrail) + 40px); background: var(--chat-bg); opacity: 0; pointer-events: none; } ${R}[data-cover] #tvback2 { opacity: 1; }
 ${R}[data-cover]:not(:has(#tvpanel.on)) { overflow: hidden !important; scrollbar-width: none; }
@@ -427,6 +428,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   let hubIcon = '/icons/hub.svg'
   const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
   const IC = {
+    hub: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="3.9" r="1.9"/><circle cx="20.1" cy="12" r="1.9"/><circle cx="12" cy="20.1" r="1.9"/><circle cx="3.9" cy="12" r="1.9"/><path d="M12 5.8v3M18.2 12h-3M12 18.2v-3M5.8 12h3"/>',
     home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>',
     files: '<path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
@@ -438,13 +440,16 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/>',
     calendar: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>',
     cloud: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
-    connections: '<path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/>',
+    connections: '<path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/>', house: '<path d="M12 3 3 8v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+    devices: '<rect x="2.5" y="5" width="13" height="9.5" rx="1.6"/><path d="M1.5 18h11"/><rect x="16" y="8" width="6" height="11.5" rx="1.6"/><path d="M18.3 17h1.4"/>',
+    smart: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+    vaults: '<rect x="4" y="10.5" width="16" height="10.5" rx="2.2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 15v2.5"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path d="M10.5 18.5h3"/>',
     tv: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8 20h8M12 16.5V20"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.6 1z"/>',
   }
-  const TAB_IC = { home: 'home', drives: 'files', laptop: 'laptop', server: 'server', calendar: 'calendar', cloud: 'cloud', connections: 'connections' }
+  const TAB_IC = { home: 'hub', drives: 'files', laptop: 'laptop', server: 'server', calendar: 'calendar', cloud: 'cloud', connections: 'connections', house: 'home', devices: 'devices', smart: 'smart', vaults: 'vaults' }
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
   let wxBody = null
@@ -786,7 +791,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     if (el.closest('#tvmirror')) return ['Your TV', [it_('TV remote', 'remote', () => openTool('remote', mirror)), it_(SB?.powerText(pw) || 'Turn On', 'power', () => press('power')), ...(pw.on ? [it_('Put the TV to sleep', 'power', () => press('tvsleep'))] : []), '-', it_('Close', 'x', closeMirror)]]
     if (el.closest('#tvphone')) return ['Phone', [it_('Connect a phone', 'plus', () => phone.querySelector('[data-ph="add"]')?.click()), it_('Edit its widgets', 'edit', () => phone.querySelector('[data-ph="widgets"]')?.click()), '-', it_('Close', 'x', closePhone)]]
     // Around Home's things: Home.
-    if (document.querySelector('.hw-root') && (el === document.body || el === document.documentElement || el.closest('.page, #tvtop')) && !el.closest('button, [role="button"]')) return ['Home', general()]
+    if (document.querySelector('.hw-root') && (el === document.body || el === document.documentElement || el.matches('.page, #tvtop, .hw-root, .hw-grid, main'))) return ['Home', general()]
     if (el.closest('#wggal, #wepop, .menu, .scrim')) return ['', [it_('Close', 'x', () => { gal.classList.remove('on'); pop.classList.remove('on'); closeMenu() })]]
     return null
   }
@@ -806,6 +811,11 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   // Last: nothing had one.
   addEventListener('contextmenu', e => {
     if (e.defaultPrevented || !(e.target instanceof Element) || typeof showMenu !== 'function' || e.target.closest('iframe')) return
+    // Only a button, or empty space around the page, gets LocalHub's menu. Text, links, pictures, fields and anything
+    // selected keep the browser's own (copy, open in a new tab, spell check…).
+    const t = e.target, bg = t === document.body || t === document.documentElement || t.matches('main, .page, #tvtop, #tvback2, .hw-root, .hw-grid')
+    if (String(getSelection?.() || '').trim() || t.closest('input, textarea, select, [contenteditable], a[href], img, video')) return
+    if (!bg && !t.closest('button, [role="button"]')) return
     e.preventDefault()
     const b = e.target.closest('button, [role="button"]'), name = b && (b.getAttribute('aria-label') || b.title || b.textContent || '').trim().slice(0, 40)
     showMenu(e.clientX, e.clientY, name || (document.getElementById('tvset')?.classList.contains('on') ? 'Settings' : 'LocalHub'), [...(b && name ? [it_('Press', 'open', () => b.click()), '-'] : []), ...general()])
@@ -1962,6 +1972,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
       { id: 'tvsetup', t1: 'Set up a TV', t2: 'Put LocalHub TV on a television and pair it', v: '' },
       { id: 'browserpage', t1: 'Browser', t2: 'Runs on this computer. Any paired device can use it: the same tabs and sign-ins everywhere', v: 'Open' },
       { id: 'musicpage', t1: 'Music platforms', t2: 'What the music widget plays and controls', v: MU?.spotify?.connected ? 'Spotify' : MU?.pc ? 'This PC' : '' },
+      { id: 'vaultspage', t1: 'Password vaults', t2: '1Password and Bitwarden: what the assistant may suggest, never a password', v: '' },
       ...(window.HUB_CONNECTIONS ? [{ id: 'connections', t1: 'Services', t2: 'Gmail, Notion, GitHub and the rest the assistant can use', v: DV.services }] : []),
       { id: 'lockpage', t1: 'Entry code', t2: 'A 4- or 6-digit code to get into the TV, this computer, or places you choose', v: LK?.conf().on ? `On, ${LK.conf().digits} digits` : 'Off', on: !!LK?.conf().on },
       { group: 'Assistant' },
@@ -2156,7 +2167,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
       + g('TV') + row('TV power', DV.power?.known === false ? DV.power.error : 'Works while it’s asleep too', DV.power?.known ? (DV.power.on ? 'On' : 'Off') : DV.power ? 'Not answering' : '…', DV.power?.known ? 'tvpower' : '', DV.power?.on) + row('Remotes and controllers', 'What each button does', KEYS.on ? 'In every app' : '', 'remotepage') + row('Set up a TV', 'Put LocalHub TV on a television and pair it', '', 'tvsetup')
       + g('Controllers on this computer') + (pads.length ? pads.map(x => row(x.id.replace(/\s*\(.*$/, ''), 'A opens, B goes back, X Sidebar, Y Assistant, Start Settings', 'Connected', '', true)).join('') : row('No controller yet', 'Plug one in, or pair it over Bluetooth, then press any button on it'))
       + row('Bluetooth', 'Pair a controller, keyboard or headphones with this computer', 'Open', 'os:bluetooth') + row('Wi-Fi and network', 'This computer’s own settings', 'Open', 'os:network') + row('Sound', 'Where this computer plays, and its microphone', 'Open', 'os:sound')
-      + g('Accounts') + row(DV.engine || 'Claude', 'What the assistant runs on', DV.assistant ?? DV.claude, '', /^Signed in/.test(DV.assistant ?? DV.claude)) + row('Services', 'What the assistant can use', DV.services, 'connections') + row('Music platforms', 'What the music widget plays', MU?.spotify?.connected ? 'Spotify' : 'This PC', 'musicpage')
+      + g('Accounts') + row(DV.engine || 'Claude', 'What the assistant runs on', DV.assistant ?? DV.claude, '', /^Signed in/.test(DV.assistant ?? DV.claude)) + row('Services', 'What the assistant can use', DV.services, 'connections') + row('Password vaults', '1Password and Bitwarden', '', 'vaultspage') + row('Music platforms', 'What the music widget plays', MU?.spotify?.connected ? 'Spotify' : 'This PC', 'musicpage')
   }
   async function onDevice(id) {
     const [k, v] = [id.split(':')[0], id.slice(id.indexOf(':') + 1)]
@@ -2444,6 +2455,8 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     else if (id === 'tabs') H()?.openTabs()
     else if (id === 'style') H()?.openStyle()
     else if (id === 'connections') window.HUB_CONNECTIONS?.()
+    // Password vaults live in Settings, not on the rail: their page opens over Home.
+    else if (id === 'vaultspage') { closeSettings(); seg.querySelector('[data-env="vaults"]')?.click(); setTimeout(paintRail, 60) }
     else if (id === 'tvsetup') { location.hash = ''; location.hash = '#tv-setup' }
     else if (id === 'setup') window.open('https://trylocalhub.com/setup', '_blank', 'noopener')
   }
@@ -2514,7 +2527,7 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
   // ── The entry code: to get into this page, or a place in it (lock.mjs keeps it; the pad is the TV's, tv/ui/lock.js) ──
   let LK = null, deskOk = false, lkUsed = {}, lkBusy = false, lkAt = Date.now()
   const lkSpan = () => Math.max((LK?.conf().after || 0) * 60_000, 1500)
-  const placeNow = () => (mirror.classList.contains('on') ? ['control', 'Your TV'] : phone.classList.contains('on') ? ['settings', 'Phone'] : sync.classList.contains('on') ? ['browser', 'Browser'] : set.classList.contains('on') ? ['settings', 'Settings'] : window.HubChat?.isOpen?.() ? ['assistant', 'Assistant'] : window.HubBrowser?.isOpen?.() ? ['browser', 'Browser'] : spotKey() === 'drives' ? ['files', 'Files'] : ['home', 'Home'])
+  const placeNow = () => (mirror.classList.contains('on') ? ['control', 'Your TV'] : phone.classList.contains('on') ? ['settings', 'Phone'] : sync.classList.contains('on') ? ['browser', 'Browser'] : set.classList.contains('on') ? ['settings', 'Settings'] : window.HubChat?.isOpen?.() ? ['assistant', 'Assistant'] : window.HubBrowser?.isOpen?.() ? ['browser', 'Browser'] : spotKey() === 'drives' ? ['files', 'Files'] : ['home', 'Hub'])
   async function guard() {
     if (!LK || lkBusy || LK.isOpen()) return
     if (!LK.locked('desk')) deskOk = true
@@ -2566,16 +2579,36 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     const tabs = [...seg.querySelectorAll('button[data-env]')].filter(b => !b.hidden && b.style.display !== 'none')
     const item = (key, ic, label, on) => `<button type="button" data-rail="${esc(key)}" class="${on ? 'on' : ''}" aria-label="${esc(label)}"${on ? ' aria-current="page"' : ''}>${svg(IC[ic])}<span>${esc(label)}</span></button>`
     const name = b => (b.firstChild?.textContent || b.textContent).trim()
-    const tabItem = b => item(`tab:${b.dataset.env}`, TAB_IC[b.dataset.env] || 'tab', name(b), isOn(b) && !chat && !set.classList.contains('on') && !mirror.classList.contains('on') && !phone.classList.contains('on') && !sync.classList.contains('on') && !window.HubBrowser?.isOpen?.())
-    const at = k => tabs.find(b => b.dataset.env === k), rest = tabs.filter(b => !['home', 'drives'].includes(b.dataset.env))
-    const html = `<img src="${hubIcon}" alt=""><div class="mid">`
-      + (at('home') ? tabItem(at('home')) : '')
+    // TV and Phone are part of Devices: its item stays lit while either panel is open.
+    const inDevices = b => b.dataset.env === 'devices' && (mirror.classList.contains('on') || phone.classList.contains('on'))
+    const tabItem = b => item(`tab:${b.dataset.env}`, TAB_IC[b.dataset.env] || 'tab', name(b), !chat && !set.classList.contains('on') && (inDevices(b) || (isOn(b) && !mirror.classList.contains('on') && !phone.classList.contains('on') && !sync.classList.contains('on') && !window.HubBrowser?.isOpen?.())))
+    // Vaults are opened from Settings, so they have no rail item.
+    const at = k => tabs.find(b => b.dataset.env === k), rest = tabs.filter(b => !['home', 'drives', 'vaults'].includes(b.dataset.env))
+    // Hub is the logo, top left, on its own (underlined while it's open). Then Home, Browser, Assistant, Files and
+    // Devices; Sidebar and Settings at the bottom. The same on this computer and on the TV.
+    const hubB = at('home'), hubOn = !!hubB && tabItem(hubB).includes('class="on"')
+    const html = (hubB ? `<button type="button" data-rail="tab:home" class="logo${hubOn ? ' on' : ''}" aria-label="${esc(name(hubB))}"${hubOn ? ' aria-current="page"' : ''}><img src="${hubIcon}" alt=""></button>` : `<img src="${hubIcon}" alt="">`) + '<div class="mid">'
+      + (at('house') ? tabItem(at('house')) : '')
       + (window.HubBrowser ? item('browser', 'globe', 'Browser', sync.classList.contains('on') || !!window.HubBrowser.isOpen?.()) : '') + item('assistant', 'mic', 'Assistant', chat && !set.classList.contains('on'))
-      + item('phone', 'phone', 'Phone', phone.classList.contains('on')) + item('tv', 'tv', 'TV', mirror.classList.contains('on'))
-      + (at('drives') ? tabItem(at('drives')) : '') + rest.map(tabItem).join('')
+      + (at('drives') ? tabItem(at('drives')) : '')
+      + (at('devices') ? tabItem(at('devices')) : item('phone', 'phone', 'Phone', phone.classList.contains('on')) + item('tv', 'tv', 'TV', mirror.classList.contains('on')))
+      + rest.filter(b => !['house', 'devices'].includes(b.dataset.env)).map(tabItem).join('')
       + '</div>' + item('overlay', panel.classList.contains('on') ? 'sideclose' : 'sideopen', panel.classList.contains('on') ? 'Close sidebar' : 'Sidebar', false) + item('settings', 'gear', 'Settings', set.classList.contains('on'))
     if (rail._html === html) return
     rail._html = html
+    // Same buttons as before: only what's lit changes, so the underline slides in and out instead of jumping.
+    const next = document.createElement('div'); next.innerHTML = html
+    const keys = el => [...el.querySelectorAll('[data-rail]')].map(b => b.dataset.rail).join('|')
+    if (rail.childElementCount && keys(next) === keys(rail)) {
+      const now = [...rail.querySelectorAll('[data-rail]')]
+      next.querySelectorAll('[data-rail]').forEach((b, i) => {
+        const o = now[i]
+        o.className = b.className
+        for (const a of ['aria-label', 'aria-current']) b.hasAttribute(a) ? o.setAttribute(a, b.getAttribute(a)) : o.removeAttribute(a)
+        if (o.innerHTML !== b.innerHTML) o.innerHTML = b.innerHTML
+      })
+      return
+    }
     rail.innerHTML = html
   }
   const goHome = then => {
@@ -2600,6 +2633,9 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     if (key !== 'tv' && !(key === 'phone' && phone.classList.contains('on'))) closeMirror()
     if (key !== 'assistant') window.HubChat?.close()
     if (key !== 'browser') { window.HubBrowser?.close?.(); closeSync() }
+    // Browser and Assistant toggle: pressing the lit one again closes it.
+    if (key === 'browser' && (sync.classList.contains('on') || window.HubBrowser?.isOpen?.())) { closeSync(); window.HubBrowser?.close?.(); paintRail(); return setTimeout(paintRail, 60) }
+    if (key === 'assistant' && window.HubChat?.isOpen?.()) { window.HubChat.close(); paintRail(); return setTimeout(paintRail, 60) }
     if (key === 'browser') openSync()
     else if (key.startsWith('tab:')) {
       seg.querySelector(`[data-env="${CSS.escape(key.slice(4))}"]`)?.click()
@@ -2613,13 +2649,18 @@ ${T}:has(#tvset.on) body { overflow: hidden; }
     setTimeout(paintRail, 60)
   })
   for (const ev of ['hub-browser-state', 'hub-chat-state']) document.addEventListener(ev, () => paintRail())
+  // The Devices tab opens the TV and Phone panels from its own cards.
+  window.HubPanels = {
+    tv: () => { closeSettings(); window.HubChat?.close(); openMirror(); paintRail(); setTimeout(paintRail, 60) },
+    phone: () => { closeSettings(); window.HubChat?.close(); openPhone(); paintRail(); setTimeout(paintRail, 60) },
+  }
   new MutationObserver(paintRail).observe(seg, { subtree: true, childList: true, attributes: true, characterData: true })
 
   // ── the navbar (phone, iPad) ──
   const nav = document.createElement('nav')
   nav.id = 'tvnav'
   nav.setAttribute('aria-label', 'LocalHub')
-  nav.innerHTML = `<div>${[['home', 'Home', IC.home], ['browser', 'Browser', IC.globe], ['assistant', 'Assistant', IC.mic], ['sidebar', 'Sidebar', IC.sideopen], ['settings', 'Settings', IC.gear]].map(([k, n, ic]) => `<button type="button" data-nav="${k}" aria-label="${n}"><b>${svg(ic)}</b><span>${n}</span></button>`).join('')}</div>`
+  nav.innerHTML = `<div>${[['home', 'Hub', IC.hub], ['browser', 'Browser', IC.globe], ['assistant', 'Assistant', IC.mic], ['sidebar', 'Sidebar', IC.sideopen], ['settings', 'Settings', IC.gear]].map(([k, n, ic]) => `<button type="button" data-nav="${k}" aria-label="${n}"><b>${svg(ic)}</b><span>${n}</span></button>`).join('')}</div>`
   document.body.append(nav)
   const askOn = () => document.documentElement.hasAttribute('data-askon')
   function setAsk(on) {

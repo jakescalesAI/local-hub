@@ -153,11 +153,16 @@ ul { list-style: none; }
 /* The curved row of screens, driven by assets/js/wall.js. Only transforms move, and only while it is on screen. */
 .wall { margin-top: clamp(84px, 11vw, 136px); }
 .wall-title { margin-bottom: clamp(4px, 1vw, 12px); font-size: clamp(28px, 4.4vw, 46px); letter-spacing: -0.035em; text-align: center; text-wrap: balance; }
-.wall-band { --fade: linear-gradient(90deg, transparent, #000 11%, #000 89%, transparent); position: relative; overflow: hidden; height: clamp(240px, 30vw, 470px); container-type: size; -webkit-mask-image: var(--fade); mask-image: var(--fade); }
-.wall-band::before { content: ""; position: absolute; inset: 0; background: url("shots/wall/still.webp") center / auto 100% no-repeat; }
+.wall-band { --fade: linear-gradient(90deg, transparent, rgba(0,0,0,.25) 5%, rgba(0,0,0,.75) 11%, #000 18%, #000 82%, rgba(0,0,0,.75) 89%, rgba(0,0,0,.25) 95%, transparent); position: relative; overflow: hidden; height: clamp(240px, 30vw, 470px); container-type: size; -webkit-mask-image: var(--fade); mask-image: var(--fade); }
+.wall-band::before { content: ""; position: absolute; inset: 0; background: url("shots/wall/still.webp?v=dev11") center / auto 100% no-repeat; }
+/* With motion the still never shows: it was taken at one screen size and never lined up with the moving row, so the
+   row jumped when it took over. The row simply fades in once its screens have loaded. */
+.motion .wall-band::before { display: none; }
 /* Goes once the live row has faded in over it, so the two never sit on top of each other. */
-.wall-live::before { opacity: 0; visibility: hidden; transition: opacity .5s linear .3s, visibility 0s linear .8s; }
-.wall-stage { display: none; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .6s var(--ease); }
+/* The still goes before the moving row comes in: the two never show at once (they don't line up, so a cross-fade
+   showed every screen twice). */
+.wall-live::before { opacity: 0; visibility: hidden; transition: opacity .3s linear, visibility 0s linear .3s; }
+.wall-stage { display: none; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .6s var(--ease) .3s; }
 .wall-on .wall-stage { display: block; }
 .wall-stage.on { opacity: 1; }
 .wall-tile { position: absolute; left: calc(50% - var(--a) * var(--h) / 2); top: calc(50% - var(--h) / 2); width: calc(var(--a) * var(--h)); height: var(--h); transform-style: preserve-3d; animation: wall-orbit linear infinite; }
@@ -337,3 +342,26 @@ kbd { display: inline-block; padding: .05em .34em .08em; border-radius: .26em; b
 .tv-get { display: flex; flex-direction: column; align-items: center; margin-top: clamp(24px, 3.4vw, 34px); }
 .tv-get .platform { text-align: center; }
 .tv-get .platform + .platform { margin-top: 6px; }
+/* In development (11-26-2026): the title, then the row of previews right under it, filling the rest of the first screen. */
+/* The pill sits halfway between the top of the screen and the title: the same space above it as below it. */
+.soon .hero-body { --gap: clamp(22px, 5.5vh, 64px); padding-top: var(--gap); }
+.soon .wordmark { margin-top: var(--gap); }
+.soon .wordmark { font-size: clamp(46px, min(13vw, 20vh), 150px); }
+.soon-wall { margin-top: clamp(18px, 4vh, 44px); }
+/* One screen, nothing to scroll (like Quartzi's in-development page): the title at the top, the row of previews taking
+   whatever height is left. On a phone the cards are as wide as the screen allows, so the band is only as tall as they are. */
+html:has(.soon), body:has(.soon) { height: 100svh; overflow: hidden; overscroll-behavior: none; scrollbar-width: none; }
+html:has(.soon)::-webkit-scrollbar { display: none; }
+body:has(.soon) main { display: flex; flex-direction: column; height: 100svh; }
+.soon-wall { flex: 1 1 0; min-height: 0; display: flex; align-items: center; margin-bottom: clamp(12px, 3vh, 36px); }
+.soon-wall .wall-band { width: 100%; height: min(100%, 60vw); }
+.soon-note { margin: clamp(8px, 2vh, 18px) auto 0; text-align: center; font-size: 14px; letter-spacing: -0.006em; color: var(--label-2); }
+
+/* Phones: a bigger title, the words lower down, and a taller row of screens big enough to read. */
+@media (max-width: 640px) {
+  .soon .hero-body { --gap: clamp(40px, 9vh, 96px); }
+  .soon .wordmark { font-size: min(16vw, 13vh); }
+  .soon .lede { font-size: clamp(17px, 4.6vw, 20px); max-width: 30ch; margin-inline: auto; }
+  .soon-wall { margin-bottom: clamp(28px, 8vh, 90px); }
+  .soon-wall .wall-band { height: min(100%, 96vw); }
+}

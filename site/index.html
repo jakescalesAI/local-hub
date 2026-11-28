@@ -3,8 +3,9 @@
   LocalHub landing page. Plain static files: no build step, no framework, no trackers, no third-party requests.
   The page is complete without script. The files in assets/js only add motion, and each one falls back to the still page.
 
-  The two download buttons (marked DOWNLOAD_URL) point at the newest GitHub release's LocalHub-Setup.exe, which the Desktop workflow attaches for each v* tag.
-  Later pages go in their own folders (privacy/index.html, support/index.html) and share assets/site.css.
+  For now (Jake, 11-26-2026) the page says LocalHub is in development: the opening, the title, and the curved row of
+  preview screens below it (assets/shots/wall/, updated as the app changes). The full page with downloads, the tour and
+  the features is in git history (before this change) for when it launches.
 -->
 <html lang="en">
 <head>
@@ -12,283 +13,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
-<title>LocalHub: a home page for your computer</title>
-<meta name="description" content="LocalHub puts your links, snippets, files and an AI assistant behind one search bar, and runs on your own PC. Windows only for now.">
+<title>LocalHub: your devices, network, home and files in one app</title>
+<meta name="description" content="LocalHub is in development: one app on your PC for your devices, your network, your home and all your files, with an assistant that runs it all.">
 <link rel="canonical" href="https://trylocalhub.com/">
 <link rel="icon" href="icons/hub.svg" type="image/svg+xml">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="LocalHub">
-<meta property="og:title" content="LocalHub: a home page for your computer">
-<meta property="og:description" content="Your links, snippets, files and an AI assistant behind one search bar, running on your own PC.">
+<meta property="og:title" content="LocalHub: your devices, network, home and files in one app">
+<meta property="og:description" content="In development: your devices, network, home and files in one app, with an assistant that runs it all.">
 <meta property="og:url" content="https://trylocalhub.com/">
 <meta property="og:image" content="https://trylocalhub.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="The name LocalHub with its house icon, above the search bar open over its Home screen.">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/site.css?v=dev12">
 <script>
   if (matchMedia("(prefers-reduced-motion: no-preference)").matches) document.documentElement.classList.add("motion")
   // Decided before first paint, so the page never flashes. See assets/js/hero.js.
   if (window.WebGL2RenderingContext && matchMedia("(prefers-reduced-motion: no-preference)").matches && !scrollY) document.documentElement.classList.add("intro")
   if (window.WebGLRenderingContext && matchMedia("(prefers-reduced-motion: no-preference)").matches) document.documentElement.classList.add("gl")
 </script>
-<script src="assets/js/glass.js" defer></script>
-<script src="assets/js/metal.js" defer></script>
-<script src="assets/js/hero.js" defer></script>
-<script src="assets/js/ribbons.js" defer></script>
-<script src="assets/js/wall.js" defer></script>
-<script src="assets/js/features.js" defer></script>
+<script src="assets/js/glass.js?v=dev12" defer></script>
+<script src="assets/js/hero.js?v=dev12" defer></script>
+<script src="assets/js/wall.js?v=dev12" defer></script>
 </head>
 <body>
 
 <main>
-  <section class="hero" aria-labelledby="hero-title">
+  <section class="hero soon" aria-labelledby="hero-title">
     <div class="hero-body page">
-      <p class="pill arrive for-pc">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 4.6 10.2 3.5v8H2zM11.2 3.3 22 2v9.5H11.2zM2 12.5h8.2v8L2 19.4zM11.2 12.5H22V22l-10.8-1.5z"/></svg>
-        Windows only for now
+      <p class="pill arrive">
+        Currently in development
       </p>
       <h1 id="hero-title" class="wordmark"><span class="word word-l">Local</span><svg class="tile" viewBox="0 0 652 652" width="652" height="652" aria-hidden="true"><path fill="#1c1c1e" d="M651.9 326.0L651.7 428.9L651.1 461.7L650.1 485.5L648.6 504.7L646.7 521.0L644.5 535.2L641.7 547.9L638.6 559.4L635.0 569.7L630.9 579.2L626.4 587.9L621.3 595.8L615.8 603.1L609.7 609.7L603.1 615.8L595.8 621.3L587.9 626.4L579.2 630.9L569.7 635.0L559.4 638.6L547.9 641.7L535.2 644.5L521.0 646.7L504.7 648.6L485.5 650.1L461.7 651.1L428.9 651.7L326.0 651.9L223.1 651.7L190.3 651.1L166.5 650.1L147.3 648.6L131.0 646.7L116.8 644.5L104.1 641.7L92.6 638.6L82.3 635.0L72.8 630.9L64.1 626.4L56.2 621.3L48.9 615.8L42.3 609.7L36.2 603.1L30.7 595.8L25.6 587.9L21.1 579.2L17.0 569.7L13.4 559.4L10.3 547.9L7.5 535.2L5.3 521.0L3.4 504.7L1.9 485.5L0.9 461.7L0.3 428.9L0.1 326.0L0.3 223.1L0.9 190.3L1.9 166.5L3.4 147.3L5.3 131.0L7.5 116.8L10.3 104.1L13.4 92.6L17.0 82.3L21.1 72.8L25.6 64.1L30.7 56.2L36.2 48.9L42.3 42.3L48.9 36.2L56.2 30.7L64.1 25.6L72.8 21.1L82.3 17.0L92.6 13.4L104.1 10.3L116.8 7.5L131.0 5.3L147.3 3.4L166.5 1.9L190.3 0.9L223.1 0.3L326.0 0.1L428.9 0.3L461.7 0.9L485.5 1.9L504.7 3.4L521.0 5.3L535.2 7.5L547.9 10.3L559.4 13.4L569.7 17.0L579.2 21.1L587.9 25.6L595.8 30.7L603.1 36.2L609.7 42.3L615.8 48.9L621.3 56.2L626.4 64.1L630.9 72.8L635.0 82.3L638.6 92.6L641.7 104.1L644.5 116.8L646.7 131.0L648.6 147.3L650.1 166.5L651.1 190.3L651.7 223.1Z"/><g transform="translate(326 326) scale(1.418) translate(-256 -253)"><path d="M256 124 398 244H358V382H154V244H114Z" fill="#fff" stroke="#fff" stroke-width="26" stroke-linejoin="round"/><path d="M220 420V322a36 36 0 0 1 72 0V420Z" fill="#1c1c1e"/></g></svg><span class="word word-r">Hub</span></h1>
-      <p class="lede arrive">Your links, snippets, files and an AI assistant behind one search bar, on your own PC.</p>
-
-      <div class="get arrive">
-        <!-- DOWNLOAD_URL: the newest release's installer. The closing button has the same link. -->
-        <a class="download" href="https://github.com/jakescalesAI/local-hub/releases/latest/download/LocalHub-Setup.exe">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 20h14"/></svg>
-          <span>Download for Windows</span>
-        </a>
-        <p class="platform for-pc">The installer isn’t signed yet, so Windows may warn you first: choose <b>More info</b>, then <b>Run anyway</b>.</p>
-        <!-- MOBILE_TEXT: what the page says about the mobile app. The closing section has the same line. -->
-        <p class="coming for-phone">Coming soon to iPhone, iPad and Android</p>
-        <p class="on-pc for-phone">Download for Windows on your PC.</p>
-      </div>
+      <p class="lede arrive">Your devices, your network, your home and all your files in one app on your PC, with an assistant that runs it all.</p>
     </div>
   </section>
 
-  <section class="demo page" aria-labelledby="demo-title">
-    <h2 id="demo-title" class="demo-title">One search bar. Everything behind it.</h2>
-    <div class="tour">
-      <input class="tour-input" type="radio" name="tour" id="tour-search" aria-label="Search" checked>
-      <input class="tour-input" type="radio" name="tour" id="tour-home" aria-label="Home">
-      <input class="tour-input" type="radio" name="tour" id="tour-files" aria-label="Files">
-      <input class="tour-input" type="radio" name="tour" id="tour-calendar" aria-label="Calendar">
-      <input class="tour-input" type="radio" name="tour" id="tour-assistant" aria-label="Assistant">
-      <input class="tour-input" type="radio" name="tour" id="tour-browser" aria-label="Browser">
-      <input class="tour-input" type="radio" name="tour" id="tour-look" aria-label="Your look">
-      <div class="tour-tabs" aria-hidden="true">
-        <label for="tour-search">Search</label>
-        <label for="tour-home">Home</label>
-        <label for="tour-files">Files</label>
-        <label for="tour-calendar">Calendar</label>
-        <label for="tour-assistant">Assistant</label>
-        <label for="tour-browser">Browser</label>
-        <label for="tour-look">Your look</label>
-      </div>
-      <div class="tour-panels">
-        <div class="ribbons" aria-hidden="true"></div>
-        <figure class="tour-panel tour-search">
-          <figcaption>Type a few letters. Links, snippets, files, folders, actions and the assistant all answer in one list.</figcaption>
-          <img src="assets/shots/tour-search.webp" width="1760" height="1100" fetchpriority="high" alt="The search bar open over Home with “lis” typed in. It lists a saved link called Trip to Lisbon, two actions, an option to ask the chat, and matching files and folders.">
-        </figure>
-        <figure class="tour-panel tour-home">
-          <figcaption>Your own start page: apps and widgets for the time, the date and your calendar, on the wallpaper you pick.</figcaption>
-          <img src="assets/shots/tour-home.webp" width="1760" height="1100" loading="lazy" alt="The Home screen in dark mode on a purple and orange wallpaper, with app icons and widgets showing the clock, the date, today’s events, this week, the next event and a world clock.">
-        </figure>
-        <figure class="tour-panel tour-files">
-          <figcaption>Browse the folders on your PC. Open, rename, move or download from the same window.</figcaption>
-          <img src="assets/shots/tour-files.webp" width="1760" height="1100" loading="lazy" alt="The Files tab showing a Documents folder with eight folders and a list of files, and a right-click menu open on the folder Trip to Lisbon: Open, Rename, Move to, New Folder Inside, Copy Path and Move to Recycle Bin.">
-        </figure>
-        <figure class="tour-panel tour-calendar">
-          <figcaption>Month, week and agenda views. The assistant can keep it for you when you ask.</figcaption>
-          <img src="assets/shots/tour-calendar.webp" width="1760" height="1100" loading="lazy" alt="The Calendar tab in light mode on the week of November 1, with events such as Design review, Lunch with Alex and Dentist.">
-        </figure>
-        <figure class="tour-panel tour-assistant">
-          <figcaption>Ask in plain words. It reads your files, answers, and shows you each step it took.</figcaption>
-          <img src="assets/shots/tour-assistant.webp" width="1760" height="1100" loading="lazy" alt="A chat with the assistant. Asked what is saved for a trip to Lisbon, it reads two files and lists what is still missing, then adds travel adapters to a copy of the packing list.">
-        </figure>
-        <figure class="tour-panel tour-browser">
-          <figcaption>It works in a real Chrome you can watch and take over, with a log of every step.</figcaption>
-          <img src="assets/shots/tour-browser.webp" width="1760" height="994" loading="lazy" alt="The browser window showing a made-up stays website searched for Lisbon, with a Take control button at the top. Beside it, an Activity list shows the assistant’s steps with a small screenshot of each: open, type and click.">
-        </figure>
-        <figure class="tour-panel tour-look">
-          <figcaption>Themes, accent colours, fonts, widget styles and wallpapers, including your own.</figcaption>
-          <img src="assets/shots/tour-look.webp" width="1760" height="1099" loading="lazy" alt="The Style panel open beside Home, showing depth, tab bar and effects options and a grid of wallpapers, with Gradient and Upload buttons.">
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="wall" aria-labelledby="wall-title">
-    <h2 id="wall-title" class="wall-title page">Every screen, set up your way.</h2>
+  <section class="wall soon-wall" aria-label="Previews">
     <div class="wall-band" role="img" aria-label="A curved row of LocalHub screens in light and dark: Home on different wallpapers, the calendar by month, week and agenda, the assistant, the Style panel and the search bar."></div>
   </section>
-
-  <section class="features" aria-labelledby="features-title">
-    <div class="page">
-      <div class="ink">
-        <header class="ink-head">
-          <p class="ink-tag">Features</p>
-          <h2 id="features-title">Stop hunting <span>for things.</span></h2>
-        </header>
-        <div class="ink-bento">
-
-          <article class="ink-frame ink-wide">
-            <div class="ink-card ink-flow">
-              <div class="flow" role="img" aria-label="Seven kinds of result circle the search bar: Link, Snippet, File, Folder, Tab, Action and Chat. They pass through LocalHub and come out as one list of results.">
-                <div class="orbit">
-                  <p class="orbit-bar"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>Search<kbd>Ctrl K</kbd></p>
-          <span class="orbit-chip" style="--i:0;--x:-1.000;--y:0.000"><b><i style="--c:var(--blue)"></i>Link</b></span>
-          <span class="orbit-chip" style="--i:1;--x:-0.623;--y:0.782"><b><i style="--c:var(--orange)"></i>Snippet</b></span>
-          <span class="orbit-chip" style="--i:2;--x:0.223;--y:0.975"><b><i style="--c:var(--green)"></i>File</b></span>
-          <span class="orbit-chip" style="--i:3;--x:0.901;--y:0.434"><b><i style="--c:var(--blue)"></i>Folder</b></span>
-          <span class="orbit-chip" style="--i:4;--x:0.901;--y:-0.434"><b><i style="--c:var(--indigo)"></i>Tab</b></span>
-          <span class="orbit-chip" style="--i:5;--x:0.223;--y:-0.975"><b><i style="--c:var(--red)"></i>Action</b></span>
-          <span class="orbit-chip" style="--i:6;--x:-0.623;--y:-0.782"><b><i style="--c:var(--indigo)"></i>Chat</b></span>
-                </div>
-                <div class="flow-link"><svg viewBox="0 0 56 120" data-r="2.4"><path d="M0,44 C29,44 27,52 56,52"/><path class="dash" d="M0,76 C29,76 27,68 56,68"/></svg></div>
-                <p class="flow-chip">
-                  <svg class="flow-rays" viewBox="0 0 640 400" aria-hidden="true"><defs><radialGradient id="rays" gradientUnits="userSpaceOnUse" cx="320" cy="200" r="250"><stop offset="0" stop-color="#fff" stop-opacity=".13"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><g fill="url(#rays)"><path d="M320,200 L90.4,77.9 L107.0,50.9Z"/><path d="M320,200 L159.9,-4.9 L186.1,-22.9Z"/><path d="M320,200 L257.1,-52.3 L288.3,-58.1Z"/><path d="M320,200 L382.9,-52.3 L413.2,-42.7Z"/><path d="M320,200 L480.1,-4.9 L503.8,16.2Z"/><path d="M320,200 L549.6,77.9 L562.7,106.8Z"/></g></svg>
-                  <svg class="flow-house" width="20" height="20" viewBox="100 110 312 300" aria-hidden="true"><path d="M256 124 398 244H358V382H154V244H114Z" fill="currentColor" stroke="currentColor" stroke-width="26" stroke-linejoin="round"/><path d="M220 420V322a36 36 0 0 1 72 0V420Z" fill="var(--house-door)"/></svg>LocalHub<svg class="flow-chev" width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m2 2 4 4-4 4"/></svg>
-                </p>
-                <div class="flow-link"><svg viewBox="0 0 56 120" data-r="2.4"><path d="M0,52 C29,52 27,44 56,44"/><path class="dash" d="M0,68 C29,68 27,76 56,76"/></svg></div>
-                <div class="stack">
-                  <i class="sheet sheet-back2"></i><i class="sheet sheet-back1"></i>
-                  <div class="sheet sheet-front"><p>lis</p><ul><li><span>Trip to Lisbon</span><em>Link</em></li><li><span>itinerary.md</span><em>File</em></li><li><span>Ask chat: lis</span><em>Chat</em></li></ul></div>
-                </div>
-              </div>
-              <div class="ink-copy">
-                <div><h3>One bar for everything</h3><p>Press <kbd>Ctrl</kbd> <kbd>K</kbd> and type. Links, snippets, the files in your home folder, tabs and actions all answer in one list.</p></div>
-                <div><h3>What you use most comes first</h3><p>Anything else can go straight to the chat: pick Ask chat and what you typed is your question.</p></div>
-              </div>
-            </div>
-          </article>
-
-          <article class="ink-frame">
-            <div class="ink-card">
-              <svg class="tools" viewBox="0 0 300 168" role="img" aria-label="The assistant in the middle, connected to your files, your calendar, the web and a browser.">
-                <path class="tool-line" d="M131,75 H108 V36 H83"/><path class="tool-line" d="M131,75 H108 V114 H83"/><path class="tool-line" d="M169,75 H192 V36 H217"/><path class="tool-line" d="M169,75 H192 V114 H217"/>
-                <g transform="translate(131,56)"><rect class="node" width="38" height="38" rx="7"/><svg x="8" y="8" width="22" height="22" viewBox="100 110 312 300" style="color:var(--label)"><path d="M256 124 398 244H358V382H154V244H114Z" fill="currentColor" stroke="currentColor" stroke-width="26" stroke-linejoin="round"/><path d="M220 420V322a36 36 0 0 1 72 0V420Z" fill="var(--house-door)"/></svg></g>
-                <g class="tool" data-says="reading your files"><rect class="node" x="50" y="20" width="32" height="32" rx="6"/><g transform="translate(66,36)" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M-7 -5h5l2 2.5h7v8.5h-14z"/></g><text x="66" y="14" text-anchor="middle">Files</text></g><g class="tool" data-says="checking your calendar"><rect class="node" x="50" y="98" width="32" height="32" rx="6"/><g transform="translate(66,114)" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="-6.5" y="-5.5" width="13" height="12" rx="1.5"/><path d="M-6.5 -1.5h13M-3 -7.5v3M3 -7.5v3"/></g><text x="66" y="143" text-anchor="middle">Calendar</text></g><g class="tool" data-says="searching the web"><rect class="node" x="218" y="20" width="32" height="32" rx="6"/><g transform="translate(234,36)" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="-1" cy="-1" r="5"/><path d="M2.6 2.6 6.5 6.5"/></g><text x="234" y="14" text-anchor="middle">Web</text></g><g class="tool" data-says="working in a real browser"><rect class="node" x="218" y="98" width="32" height="32" rx="6"/><g transform="translate(234,114)" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="-7" y="-5.5" width="14" height="11" rx="1.5"/><path d="M-7 -2h14M-4.8 -3.8h.1M-2.6 -3.8h.1"/></g><text x="234" y="143" text-anchor="middle">Browser</text></g>
-                <text class="tools-status" x="150" y="162" text-anchor="middle">asks before it acts</text>
-              </svg>
-              <div class="ink-text">
-                <h3>An assistant that can do the work</h3>
-                <p>Ask in plain words. Out of the box, it asks before it sends, posts, buys or deletes anything. It runs through Claude Code, on your own Claude account.</p>
-              </div>
-            </div>
-          </article>
-
-          <article class="ink-frame">
-            <div class="ink-card">
-              <div class="mini">
-                <label class="mini-bar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg><input type="text" placeholder="Try it: type a few letters" aria-label="Filter the sample list" autocomplete="off" spellcheck="false" disabled></label>
-                <ul aria-live="polite"><li><span>Trip to Lisbon</span><em>Link</em></li><li><span>Team wiki</span><em>Link</em></li><li><span>Tracker</span><em>Link</em></li><li><span>Out of office</span><em>Snippet</em></li></ul>
-              </div>
-              <div class="ink-text">
-                <h3>Save it once</h3>
-                <p>Keep web links, folders and Obsidian notes, plus any text you retype. Enter opens a link or copies a snippet. This bar runs on a made-up list.</p>
-              </div>
-            </div>
-          </article>
-
-          <article class="ink-frame ink-wide">
-            <div class="ink-card ink-local">
-              <div class="ink-text">
-                <h3>It runs on your PC</h3>
-                <p>No account to make. Your links, chats and settings are files on your PC.</p>
-              </div>
-              <dl class="list">
-                <div><dt>Account</dt><dd>None needed</dd></div>
-                <div><dt>Who can reach it</dt><dd>This PC, until you change that</dd></div>
-                <div><dt>Your links, chats and settings</dt><dd>Files on your PC</dd></div>
-                <div><dt>What you ask the assistant</dt><dd>Goes to the AI you connect</dd></div>
-              </dl>
-            </div>
-          </article>
-
-        </div>
-      </div>
-    </div>
-  </section>
-  <!-- TV: LocalHub TV (tv/ in the repo). Checked in CI on an Android TV emulator (tv.yml "emulator" job); in the hub it's Home → TV → Set up a TV.
-       TV_DOWNLOAD_URL: the newest release's LocalHub-TV.apk, attached by .github/workflows/tv.yml for each v* tag. -->
-  <section class="tv page" aria-labelledby="tv-title">
-    <p class="tv-tag">LocalHub TV</p>
-    <h2 id="tv-title">Your hub, on the big screen.</h2>
-    <p class="tv-lede">A familiar TV home screen with LocalHub inside: your hub’s widgets on top, your apps below, and the same assistant one button away. Your PC does the work.</p>
-    <figure class="tv-set">
-      <div class="tv-screen"><img src="assets/shots/tv-home.webp" width="1600" height="900" loading="lazy" alt="LocalHub TV: “Good afternoon” above Home widgets for the clock, date, world clock and recently opened apps, with a grid of app tiles below and an Ask anything bar."></div>
-      <i class="tv-stand" aria-hidden="true"></i>
-    </figure>
-    <div class="tv-get">
-      <a class="download" href="https://github.com/jakescalesAI/local-hub/releases/latest/download/LocalHub-TV.apk">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 20h14"/></svg>
-        <span>Download for Fire TV</span>
-      </a>
-      <p class="platform">For Fire TV and Android TV, with LocalHub running on a PC on the same network. In LocalHub, open Home → TV → Set up a TV: it walks you through installing with the Downloader app, lets the TV find your hub, and pairs it.</p>
-      <p class="platform">Voice works out of the box; install faster-whisper on the PC for local transcription. The TV’s mic depends on the device, and Alexa is in beta. <a href="https://github.com/jakescalesAI/local-hub/tree/main/tv#readme">TV details</a></p>
-    </div>
-  </section>
-  <section class="steps page" aria-labelledby="steps-title">
-    <h2 id="steps-title">Set up in three steps</h2>
-    <ol>
-      <li><h3>Download</h3><p>Install the app on your Windows PC, with no admin prompt.</p></li>
-      <li><h3>Set it up</h3><p>Pick a name, who can reach it and how the assistant connects.</p></li>
-      <li><h3>Add your devices</h3><p>Open it from your other devices over Tailscale, with a passcode.</p></li>
-    </ol>
-    <!-- DOCS_URL: the docs live at trylocalhub.com/docs/, so the relative docs/ links here and in setup.html stay as they are. -->
-    <a href="docs/setup.html">Read the setup guide</a>
-  </section>
-  <section class="closing page" aria-labelledby="closing-title">
-    <h2 id="closing-title">Your computer, one search away.</h2>
-    <div class="both">
-      <figure class="both-desk">
-        <div class="window">
-          <p class="window-bar" aria-hidden="true"><img src="icons/hub.svg" width="16" height="16" alt="">LocalHub<svg width="84" height="12" viewBox="0 0 84 12" fill="none" stroke="currentColor"><path d="M2 6h10M38 1.5h9v9h-9zM74 1.5l9 9M83 1.5l-9 9"/></svg></p>
-          <img src="assets/shots/desktop-home.webp" width="1600" height="1000" loading="lazy" alt="LocalHub on a desktop: Home with a clock, today’s events, this week and a world clock, all made-up sample content.">
-        </div>
-        <figcaption>
-          <h3>Desktop</h3>
-          <!-- DOWNLOAD_URL: the newest release's installer. The hero button has the same link. -->
-          <a class="download" href="https://github.com/jakescalesAI/local-hub/releases/latest/download/LocalHub-Setup.exe">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 20h14"/></svg>
-            <span>Download for Windows</span>
-          </a>
-          <p class="platform for-pc">Windows only for now.</p>
-          <p class="on-pc for-phone">Download for Windows on your PC.</p>
-        </figcaption>
-      </figure>
-      <figure class="both-phone">
-        <!-- PHONE_SHOT: when the real shots come, put the image inside .phone-screen in place of the mark:
-             <img src="assets/shots/phone-home.webp" width="1170" height="2532" loading="lazy" alt="LocalHub on a phone: ..."> -->
-        <div class="phone">
-          <div class="phone-screen">
-            <img class="phone-mark" src="icons/hub.svg" width="56" height="56" alt="">
-          </div>
-        </div>
-        <figcaption>
-          <h3>Mobile</h3>
-          <!-- MOBILE_TEXT: what the page says about the mobile app. The hero has the same line. -->
-          <p class="coming">Coming soon to iPhone, iPad and Android</p>
-        </figcaption>
-      </figure>
-    </div>
-  </section>
 </main>
-
-<footer class="foot page">
-  <p class="foot-name"><img src="icons/hub.svg" width="20" height="20" alt="">LocalHub</p>
-  <p>Screenshots use made-up sample content. This page has no trackers, analytics or cookies.</p>
-  <p>LocalHub runs Claude Code with your own Claude account. It isn’t made by or affiliated with Anthropic.</p>
-  <p><a href="docs/privacy.html">Privacy and terms</a></p>
-  <!-- DOCS_URL -->
-  <p><a href="docs/index.html">Docs</a></p>
-  <!-- GITHUB_URL: the public repo. -->
-  <p><a href="https://github.com/jakescalesAI/local-hub">Source on GitHub</a></p>
-</footer>
 
 </body>
 </html>

@@ -25,6 +25,11 @@ final class Prefs {
         sp = context.getSharedPreferences("localhub", Context.MODE_PRIVATE);
     }
 
+    // Whether Home brings LocalHub back (HomeWatchService). Off unless turned on: Fire TV's Home stays Fire TV's
+    // (Jake, 11-27-2026: "anytime i get back to firetv, it auto opens localhub, fix it!").
+    boolean homeWatch() { return sp.getBoolean("homeWatch", false); }
+    void setHomeWatch(boolean on) { sp.edit().putBoolean("homeWatch", on).apply(); }
+
     String lockData() { return sp.getString("lockData", ""); }
     void setLockData(String json) { sp.edit().putString("lockData", json).apply(); }
 

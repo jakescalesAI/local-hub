@@ -65,7 +65,7 @@ public class HomeWatchService extends Service {
     }
 
     static void start(Context c) {
-        if (!canWatch(c)) return;
+        if (!canWatch(c) || !new Prefs(c).homeWatch()) return;   // off unless chosen (Prefs.homeWatch)
         try { c.startService(new Intent(c, HomeWatchService.class)); } catch (Exception ignored) { }
     }
 

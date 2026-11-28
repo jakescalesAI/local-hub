@@ -104,6 +104,30 @@ test('a TV still counting from before the hub restarted starts over at once', as
   })
 })
 
+test('a TV page just starting still gets what was sent to it a moment before', async () => {
+  await withServer(async (base) => {
+    const post = c => fetch(`${base}/api/tv/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c) }).then(r => r.json())
+    await post({ type: 'key', name: 'enter' })
+    await post({ type: 'open', url: 'https://example.com/' })
+    const start = await (await fetch(`${base}/api/tv/next`)).json()
+    const got = await (await fetch(`${base}/api/tv/next?after=${start.seq}&wait=0`)).json()
+    assert.equal(got.command.type, 'open')
+  })
+})
+
+test('what was sent while the TV slept, after a hub restart, still reaches it when it wakes', async () => {
+  await withServer(async (base) => {
+    const post = c => fetch(`${base}/api/tv/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c) }).then(r => r.json())
+    await post({ type: 'open', url: 'https://example.com/' })
+    await post({ type: 'home' })
+    // The TV wakes still counting from before the restart: it gets the first, then the next.
+    const a = await (await fetch(`${base}/api/tv/next?after=500&wait=0`)).json()
+    assert.equal(a.command.type, 'open')
+    const b = await (await fetch(`${base}/api/tv/next?after=${a.seq}&wait=0`)).json()
+    assert.equal(b.command.type, 'home')
+  })
+})
+
 test('an idle poll ends with 204, and bad commands are refused', async () => {
   await withServer(async (base) => {
     const r = await fetch(`${base}/api/tv/next?after=0&wait=1`)

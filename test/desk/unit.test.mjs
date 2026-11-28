@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cleanDesk, realApp, START, MORE } from '../../desk.mjs'
-import { appName, pickNow, validClientId } from '../../music.mjs'
+import { appName, pickNow, validClientId, pcNow, songKey } from '../../music.mjs'
 import { actionOf, actionName, rowIds, remoteHTML, BUTTONS } from '../../tv/ui/remote.js'
 
 test('what Home can hold: web pages and Start menu programs, each once', () => {
@@ -23,6 +23,18 @@ test('the player shows what is playing, or the source that was picked', () => {
   assert.equal(pickNow('tv', [pc, sp]), null)
   assert.equal(appName('SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify'), 'Spotify')
   assert.ok(validClientId('a'.repeat(32)) && !validClientId('x'.repeat(32)) && !validClientId(''))
+})
+test("what this PC plays reads as a song, from a player or a site, and nothing playing is no song", () => {
+  const n = pcNow({ on: true, app: 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify', title: 'Song', artist: 'Band', playing: true, pos: 12.345, dur: 200, seek: true, art: 'x' }, 'k1')
+  assert.deepEqual([n.from, n.title, n.artist, n.app, n.playing, n.pos, n.dur, n.art], ['pc', 'Song', 'Band', 'Spotify', true, 12.35, 200, '/api/music/art/k1.jpg'])
+  assert.match(n.icon, /^\/api\/desk\/icon\?id=pc%3A/)
+  const web = pcNow({ on: true, app: 'chrome.exe', site: 'YouTube Music', title: 'Tune', playing: false }, '')
+  assert.equal(web.app, 'YouTube Music')
+  assert.match(web.icon, /site-icon\?url=https%3A%2F%2Fmusic\.youtube\.com/)
+  assert.equal(pcNow({ on: true, app: 'chrome.exe', site: 'Not a site', title: 'T' }, '').app, 'Chrome')
+  const none = pcNow({}, '')
+  assert.deepEqual([none.app, none.song, none.icon, none.playing], ['This PC', '', '', false])
+  assert.equal(songKey({ on: true, app: 'a', title: 't', artist: 'r', dur: 99.6 }), 'a|t|r|100')
 })
 test('the remote: arrows, OK and Back never change; a button can open an app', () => {
   for (const k of ['left', 'enter', 'back', 'hold']) assert.equal(actionOf(k, { [k]: 'none' }), k)
@@ -239,4 +251,68 @@ test('The Sidebar: only known things are done to the computer, its tools add up,
   assert.ok(!S.mixRow({ id: 'x', name: '<img src=x>', level: 5 }).includes('<img src=x>') && !S.powerHTML({ on: true }, {}).includes('undefined'))
   const { SCREENS } = await import('../../board.mjs'), { ROOM } = await import('../../tv/ui/widgets.js')
   assert.deepEqual([...SCREENS].sort(), Object.keys(ROOM).sort())
+})
+
+test('House: a plan keeps only what it may hold, and the network table reads as this home network’s devices', async () => {
+  const { cleanPlan, parseNeighbours } = await import('../../house.mjs')
+  const p = cleanPlan({
+    rooms: [{ id: 'living', name: 'Living room', pos: [1, 0, 2] }, { id: 'bad id!', name: 'x', pos: [0, 0, 0] }, { id: 'nopos', name: 'y' }],
+    pins: [
+      { id: 'tv1', label: 'TV', kind: 'tv', pos: [0, 1, 0], room: 'living' },
+      { id: 'heat', label: 'Hall', kind: 'ha', target: 'climate.hall', pos: [0, 0, 0] },
+      { id: 'evil', kind: 'ha', target: 'climate', pos: [0, 0, 0] },
+      { id: 'dev', kind: 'device', target: 'A0:D2:B1:3A:03:CE', pos: [0, 0, 0] },
+      { id: 'nodev', kind: 'device', target: 'zz', pos: [0, 0, 0] },
+      { id: 'odd', kind: 'rocket', pos: [Infinity, 1, 2] },
+    ],
+    names: { 'a0:d2:b1:3a:03:ce': 'Fire TV', nope: 'x' },
+  })
+  assert.deepEqual(p.rooms.map(r => r.id), ['living'])
+  assert.deepEqual(p.pins.map(x => [x.id, x.kind, x.target]), [['tv1', 'tv', ''], ['heat', 'ha', 'climate.hall'], ['dev', 'device', 'a0:d2:b1:3a:03:ce'], ['odd', 'note', '']])
+  assert.deepEqual(p.pins.at(-1).pos, [0, 1, 2])
+  assert.deepEqual(p.names, { 'a0:d2:b1:3a:03:ce': 'Fire TV' })
+  const n = parseNeighbours('Interface: 192.168.4.24 --- 0x17\n  192.168.4.28          a0-d2-b1-3a-03-ce     dynamic\n  192.168.4.255  ff-ff-ff-ff-ff-ff  static\n  224.0.0.22  01-00-5e-00-00-16  static\n  100.111.52.9  aa-bb-cc-dd-ee-ff dynamic\n192.168.4.1 dev eth0 lladdr 28:ec:22:8a:94:12 REACHABLE')
+  assert.deepEqual(n, [{ ip: '192.168.4.28', mac: 'a0:d2:b1:3a:03:ce' }, { ip: '192.168.4.1', mac: '28:ec:22:8a:94:12' }])
+})
+
+test('House: a model keeps only sane walls, rooms, furniture and colours, and its room grid round-trips', async () => {
+  const { cleanModel, cleanPlan } = await import('../../house.mjs')
+  const { rle, unrle } = await import('../../house-model.js')
+  const cells = Uint8Array.from([0, 1, 1, 0, 2, 2])
+  assert.deepEqual([...unrle(rle(cells), 6)], [...cells])
+  const m = cleanModel({
+    angle: 0.1, floor: -1.3, height: 9, grid: { x0: 0, z0: 0, cell: 0.1, w: 3, h: 2, rle: rle(cells) },
+    walls: [{ id: 'w1', a: [0, 0], b: [3, 0] }, { id: 'w2', a: [0, 0] }],
+    rooms: [{ id: 'r1', name: 'Living room', floor: 'lava', at: [1, 1] }],
+    objects: [{ id: 'o1', kind: 'tv', at: [1, 1], size: [1.2, 0.3, 99], turn: 7 }, { id: 'o2', kind: 'spaceship', at: [0, 0], size: [1, 1, 1] }],
+    style: { walls: '#B7C9AE', caps: 'red', theme: 'neon' },
+  })
+  assert.equal(m.height, 4)
+  assert.deepEqual(m.walls.map(w => w.id), ['w1'])
+  assert.equal(m.rooms[0].floor, 'wood')
+  assert.deepEqual(m.objects.map(o => [o.kind, o.size[2], o.turn]), [['tv', 8, 0], ['box', 1, 0]])
+  assert.deepEqual(m.style, { walls: '#b7c9ae', caps: '#6f6a65', theme: 'auto' })
+  // A grid whose runs don't add up to its size is dropped, not drawn wrong.
+  assert.equal(cleanModel({ grid: { w: 3, h: 2, rle: [1, 5] } }).grids[0].w, 0)
+  // A model from before storeys is one storey; each thing keeps which storey it is on.
+  assert.deepEqual(m.levels, [{ floor: -1.3, name: 'Home' }])
+  assert.equal(m.grids[0].w, 3)
+  const two = cleanModel({ levels: [{ floor: -3, name: 'Basement' }, { floor: 0, name: 'Main floor' }], main: 1, objects: [{ id: 'o1', level: 1, kind: 'bed', at: [0, 0], size: [2, 1.6, 0.6] }, { id: 'o2', level: 7, kind: 'bed', at: [0, 0], size: [1, 1, 1] }], rooms: [{ id: 'r1', level: 0, name: 'Den', walls: '#AABBCC', at: [0, 0] }] })
+  assert.equal(two.floor, 0)
+  assert.deepEqual(two.objects.map(o => o.level), [1, 0])
+  assert.equal(two.rooms[0].walls, '#aabbcc')
+  // A pin made by linking a thing keeps which thing it belongs to.
+  assert.equal(cleanPlan({ pins: [{ id: 'pin-o1', kind: 'tv', pos: [0, 0, 0], obj: 'o1' }] }).pins[0].obj, 'o1')
+})
+
+test('House: pins can be any device from the Devices tab (by its key) or a smart thing', async () => {
+  const { cleanPlan } = await import('../../house.mjs')
+  const p = cleanPlan({ pins: [
+    { id: 'p1', kind: 'device', target: 'ts:nKBqsH38m421CNTRL', pos: [0, 0, 0] },
+    { id: 'p2', kind: 'device', target: 'lan:28:ec:22:8a:94:12', pos: [0, 0, 0] },
+    { id: 'p3', kind: 'device', target: 'A0:D2:B1:3A:03:CE', pos: [0, 0, 0] },
+    { id: 'p4', kind: 'device', target: 'not a device!', pos: [0, 0, 0] },
+    { id: 'p5', kind: 'smart', target: 'kasa:kasa-1a2b3c', pos: [0, 0, 0] },
+  ] })
+  assert.deepEqual(p.pins.map(x => x.id), ['p1', 'p2', 'p3', 'p5'])
 })

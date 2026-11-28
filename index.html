@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="/tv/fonts.css?v=1">
 <link rel="stylesheet" href="/tv/theme.css?v=1">
 <link rel="stylesheet" href="/tv/panel.css?v=20">
-<link rel="stylesheet" href="/tv/widgets.css?v=18">
+<link rel="stylesheet" href="/tv/widgets.css?v=20">
 <link rel="stylesheet" href="/tv/side.css?v=6">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -86,6 +86,12 @@ svg { display: block; }
 html.offline .reconnect { opacity: 1; transform: translate(-50%, 0); }
 
 .page { max-width: 1040px; margin: 0 auto; padding: 0 20px calc(48px + env(safe-area-inset-bottom)); }
+body[data-tab]:not([data-tab="home"]) .head, body[data-tab]:not([data-tab="home"]) .controls .search, body[data-tab]:not([data-tab="home"]) .nav-title { display: none; }
+/* No top bar on the plug-in tabs (Home, Devices, Vaults…): each has its own controls. Files keeps it for Back and New folder. */
+body[data-tab]:not([data-tab="home"]):not([data-tab="drives"]) #nav { display: none; }
+/* No centred Refresh bar in the dark look: pages keep themselves current. Files shows the bar only for Back and New folder. */
+html:is([data-tvlook], [data-tvtouch]) #refresh { display: none !important; }
+html:is([data-tvlook], [data-tvtouch]) #nav:not(:has(#back:not([hidden]), #newfolder:not([hidden]))) { display: none !important; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 2px 0 14px; }
 .large-title { font: 700 34px/1.12 var(--display); letter-spacing: .011em; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .updated { color: var(--label-2); font-size: 13px; letter-spacing: -0.006em; padding-bottom: 6px; white-space: nowrap; }
@@ -283,7 +289,7 @@ html.offline .reconnect { opacity: 1; transform: translate(-50%, 0); }
   <div class="controls" id="controls">
     <div class="seg-scroll" id="seg-scroll"><div class="seg" role="tablist" id="seg" style="--n:8">
       <span class="seg-thumb"></span>
-      <button data-env="home" role="tab">Home</button>
+      <button data-env="home" role="tab">Hub</button>
       <button data-env="laptop" role="tab">Laptop <span class="count" id="n-laptop"></span></button>
       <button data-env="server" role="tab">Server <span class="count" id="n-server"></span></button>
       <button data-env="drives" role="tab">Drives</button>
@@ -320,6 +326,7 @@ html.offline .reconnect { opacity: 1; transform: translate(-50%, 0); }
 <script src="/tabs/desk.js"></script>
 <script src="/tabs/pad.js"></script>
 <script src="/tabs/explorer.js"></script>
+<script src="/tabs/clouddrives.js" onerror="this.remove()"></script>
 <script src="/tabs/setup.js"></script>
 <script src="/tabs/tvsetup.js"></script>
 <script src="/tabs/launcher.js" onerror="this.remove()"></script>
@@ -941,11 +948,13 @@ async function moveItems(root, paths, to) {
 
 async function deleteItems(root, paths, isDir) {
   const what = paths.length > 1 ? `${paths.length} items` : `“${baseName(paths[0])}”`
-  const message = root === 'server'
+  // A signed-in cloud drive has its own bin (Google Drive's trash, OneDrive's recycle bin).
+  const own = root === 'drives' && drives?.find(d => d.online && d.name === String(paths[0] || '').split('/')[0])?.binName
+  const message = own ? `It goes to ${own}, so you can get it back there.` : root === 'server'
     ? 'It moves to /root/.hub-trash on the server, so you can move it back.'
     : `It goes to ${OS.trash} on this computer${/^iCloud\//.test(paths[0] || '') ? ', and iCloud keeps it in Recently Deleted for 30 days' : ''}.`
   if (!(await alertBox({ title: `Delete ${what}${isDir ? ' and everything in it' : ''}?`, message, ok: 'Delete', danger: true }))) return
-  try { const r = await filesPost(root, 'delete', { paths }); hud(`Moved to ${root === 'server' ? 'Server Trash' : BIN}`); reloadDir(root) } catch (e) { showError(e) }
+  try { const r = await filesPost(root, 'delete', { paths }); hud(`Moved to ${own || (root === 'server' ? 'Server Trash' : BIN)}`); reloadDir(root) } catch (e) { showError(e) }
 }
 
 function fileMenu(row, x, y) {
@@ -1061,6 +1070,8 @@ function chrome() {
   sub.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view[env])))
   const files = isFiles()
   const title = TABS[env] ? TABS[env].title : files ? folderTitle() : $(`#seg button[data-env="${env}"]`)?.firstChild.textContent.trim() || HUB_NAME
+  // Only Home keeps the big title and the search bar; every other tab starts straight with its own content.
+  document.body.dataset.tab = env
   $('#title').textContent = title
   $('#nav-title').textContent = title
   document.title = title === HUB_NAME ? title : `${title} – ${HUB_NAME}`

@@ -54,6 +54,7 @@ const TYPES = new Set(['launch', 'input', 'home', 'saver', 'sleep', 'say', 'answ
 // The remote from a computer is for now: one that waited (the TV was asleep) is dropped, never played back later.
 const NOW_ONLY = new Set(['key', 'tap', 'type', 'mirror'])
 const NOW_TTL = 4000
+const START_GRACE = 10e3
 const KEYS = new Set(['left', 'right', 'up', 'down', 'enter', 'back', 'home', 'menu', 'rew', 'ff', 'ai'])
 const MAX_MIRROR = 3 * 2 ** 20
 const MAX_ART = 600 * 1024
@@ -68,6 +69,9 @@ function hubVersion(here) {
   }
   return VERSION
 }
+
+// The TV's command line, for the other TV modules (tv-web.mjs opens the TV's own browser by it). Set by create().
+export let queueTvCommand = null
 
 export function create({ here }) {
   const uiDir = path.join(here, 'tv', 'ui')
@@ -86,6 +90,7 @@ export function create({ here }) {
   const tvOn = () => Date.now() - lastTvPoll < TV_SEEN
   const tvsOnline = () => waiters.size > 0 || Date.now() - lastPoll < TV_SEEN
 
+  queueTvCommand = raw => queue(raw)
   function queue(raw) {
     const command = cleanCommand(raw)
     if (!command) return null
@@ -129,13 +134,19 @@ export function create({ here }) {
       lastPoll = Date.now()
       if (url.searchParams.get('tv') === '1') lastTvPoll = lastPoll
       const after = url.searchParams.get('after')
-      if (after == null || after === '') return send(res, 200, { seq }), true
+      // The TV page starting (just installed, reloaded, LocalHub opened): from now, but what a computer sent in the last
+      // few seconds is for it too (it was sent to wake it). The remote's keys and taps are only for now.
+      if (after == null || after === '') {
+        const fresh = commands.find(c => Date.now() - c.at < START_GRACE && !NOW_ONLY.has(c.command.type))
+        return send(res, 200, { seq: fresh ? fresh.seq - 1 : seq }), true
+      }
       const n = Number(after)
       if (!Number.isInteger(n) || n < 0) return send(res, 400, { error: 'after must be a whole number' }), true
-      // A number from before the hub restarted (it counts from 0 again): start over from now, or the TV would wait
-      // for the count to pass its old number and miss everything until then.
-      if (n > seq) return send(res, 200, { seq }), true
-      const found = nextAfter(n)
+      // A number from before the hub restarted (it counts from 0 again): from the start of this hub's count, or the TV
+      // would wait for the count to pass its old number. What's waiting (all since the restart) is still for it: the TV
+      // asleep behind its screensaver when a computer sent it something asks again only when it wakes.
+      const found = nextAfter(n > seq ? 0 : n)
+      if (n > seq && !found) return send(res, 200, { seq }), true
       if (found) return send(res, 200, { seq: found.seq, command: found.command }), true
       const wait = Math.min(MAX_WAIT, Math.max(0, Number(url.searchParams.get('wait') || 0) * 1000))
       if (!wait) return noContent(res), true

@@ -51,7 +51,7 @@
 
   // Labels, icons and app-tile colours (two stops of one hue) for every tab and the Chat app.
   const META = {
-    home: { label: 'Home', icon: 'home', tint: ['#8e8e93', '#636366'] },
+    home: { label: 'Hub', icon: 'home', tint: ['#8e8e93', '#636366'] }, // the launcher; Home is the house tab
     laptop: { label: 'Laptop', icon: 'laptop', tint: ['#5ac8fa', '#007aff'] },
     server: { label: 'Server', icon: 'server', tint: ['#5ee08a', '#28a745'] },
     drives: { label: CONF.addons?.drives?.on ? 'Drives' : 'Files', icon: 'drives', tint: ['#a1a1aa', '#5b5b66'] },
@@ -752,7 +752,7 @@ html[data-wall] .hw-bar .hw-btn:not(.solid) { background: color-mix(in srgb, var
   <div class="hc-sec"><h3>Tab bar</h3><div class="hc-group"><div class="hc-line">${seg('tabBar', [['solid', 'Solid'], ['glass', 'Glass']], st.tabBar)}</div></div></div>
   <div class="hc-sec"><h3>Effects</h3><div class="hc-group"><div class="hc-line">${seg('effect', [['none', 'None'], ['grain', 'Grain'], ['glow', 'Glow']], st.effect)}</div></div></div>
   <div class="hc-sec" data-sec="wallpaper"><h3>Wallpaper</h3><div class="hc-group"><div class="hc-walls">${walls}</div>${makerHtml}</div></div>
-  <div class="hc-sec" data-sec="connections"><h3>Connections</h3><div class="hc-mbtns"><button class="hc-btn" data-hc="connections">Connect a Service…</button></div></div>
+  <div class="hc-sec" data-sec="connections"><h3>Connections</h3><div class="hc-mbtns"><button class="hc-btn" data-hc="connections">Connect a Service…</button><button class="hc-btn" data-hc="vaults">Password Vaults…</button></div></div>
   <div class="hc-sec" data-sec="yours"><h3>Your Settings</h3><div class="hc-mbtns"><button class="hc-btn" data-hc="undo">Undo</button><a class="hc-btn" href="/api/hub/settings/export" download>Export</a><button class="hc-btn" data-hc="settings-import">Import</button></div></div>
 </div>`
   }
@@ -836,6 +836,7 @@ html[data-wall] .hw-bar .hw-btn:not(.solid) { background: color-mix(in srgb, var
       }
       if (act === 'clock') { closePanel(); return document.querySelector('.tvt-clock .hc')?.click() }
       if (act === 'connections') { closePanel(); return window.HUB_CONNECTIONS?.() }
+      if (act === 'vaults') { closePanel(); return window.HUB_VAULTS?.() }
       if (act === 'undo') {
         try { await undo(); hud?.('Undone') } catch (err) { hud?.(err.message) }
         return paintPanel()

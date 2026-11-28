@@ -17,8 +17,10 @@ import { hubConfig, enabledTabs, addonOn, activeTheme, baseTheme } from './confi
 import { isLocal } from './access.mjs'
 
 export const BUILTIN_TABS = ['home', 'laptop', 'server', 'drives', 'ai', 'cloud', 'calendar', 'stripe']
-const NOT_TABS = new Set(['home', 'chat', 'custom', 'setup', 'launcher', 'browser', 'tvlook', 'tvsetup', 'desk', 'pad', 'explorer']) // files in tabs/ that are not plug-in tabs
-const QUIET_TABS = ['connections'] // reached from Settings; stays out of the header until someone adds it
+const NOT_TABS = new Set(['home', 'chat', 'custom', 'setup', 'launcher', 'browser', 'tvlook', 'tvsetup', 'desk', 'pad', 'explorer', 'clouddrives']) // files in tabs/ that are not plug-in tabs
+const QUIET_TABS = ['connections', 'vaults'] // reached from Settings; stays out of the header until someone adds it
+// Tabs shown inside another tab: Smart home is part of Home (house). They load, but never get a place of their own.
+const FOLDED_TABS = ['smart']
 export const SIZES = ['s', 'm', 'l']
 const MAX_ITEMS = 60
 const MAX_BODY = 256 * 1024
@@ -206,7 +208,7 @@ export const seedLayout = name => startLayout(name).map(([id, size], i) => ({ ke
 const defaultStyle = () => ({ ...Object.fromEntries(Object.entries(STYLE).map(([k, v]) => [k, v.default])), ...activeTheme().style })
 const defaults = here => ({
   version: 1,
-  tabs: { order: allTabs(here), hidden: QUIET_TABS.filter(t => allTabs(here).includes(t)), names: {} },
+  tabs: { order: allTabs(here), hidden: [...QUIET_TABS, ...FOLDED_TABS].filter(t => allTabs(here).includes(t)), names: {} },
   apps: allApps(here),
   sites: [],
   groups: [],
@@ -780,6 +782,7 @@ export function store(here) {
     for (const t of allTabs(here)) if (!fixed.tabs.order.includes(t)) fixed.tabs.order.push(t)
     // Seen for the first time, a quiet tab starts hidden; after that the owner's choice stands.
     for (const t of QUIET_TABS) if (saved?.tabs?.order && !saved.tabs.order.includes(t) && tabs.includes(t) && !fixed.tabs.hidden.includes(t)) fixed.tabs.hidden.push(t)
+    for (const t of FOLDED_TABS) if (tabs.includes(t) && !fixed.tabs.hidden.includes(t)) fixed.tabs.hidden.push(t)
     cache = JSON.stringify(fixed) === JSON.stringify(saved) ? fixed : write(fixed)
     return cache
   }

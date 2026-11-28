@@ -7,6 +7,7 @@
 //   GET  /api/pair/me                 paired device -> { deviceId, name, hub: { id, name } }, or 401
 //   GET  /api/pair/devices            this computer or a paired device -> { devices: [...] }
 //   POST /api/pair/devices/<id>/remove
+//   POST /api/pair/devices/<id>/rename { name }
 //   GET  /pair                        anyone: enter a code to sign this browser in
 //
 // The token is 32 random bytes. The hub keeps only its SHA-256 hash, in data/devices.json. The
@@ -118,6 +119,9 @@ export function createDeviceAuth({ here, hubName = () => 'Hub', hubUrl = () => '
     const device = deviceFor(bearer || cookieOf(req))
     if (device) {
       device.lastSeen = Date.now()
+      // Where it was last seen from, so the Devices tab can put it with its tailnet or home-network entry.
+      const from = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '')
+      if (from && !LOOPBACK.has(from) && from !== '127.0.0.1') device.lastAddress = from.slice(0, 45)
       seenDirty = true
     }
     return { device, viaBearer: !!(device && bearer), token: bearer }
@@ -179,7 +183,7 @@ export function createDeviceAuth({ here, hubName = () => 'Hub', hubUrl = () => '
   }
 
   const hubInfo = () => ({ id: load().hubId, name: hubName() })
-  const publicDevice = ({ id, name, platform, created, lastSeen }) => ({ id, name, platform, created, lastSeen })
+  const publicDevice = ({ id, name, platform, created, lastSeen, lastAddress }) => ({ id, name, platform, created, lastSeen, lastAddress: lastAddress || '' })
 
   // Runs before the passcode gate. True means this request doesn't need the passcode. A valid Bearer
   // on the page load is swapped for a cookie, so the page's own requests work without the token ever
@@ -220,6 +224,16 @@ export function createDeviceAuth({ here, hubName = () => 'Hub', hubUrl = () => '
       const before = s.devices.length
       s.devices = s.devices.filter(d => d.id !== remove[1])
       if (s.devices.length === before) return send(res, 404, { error: 'No such device.' }), true
+      save()
+      return send(res, 200, { ok: true }), true
+    }
+    const rename = /^\/api\/pair\/devices\/([0-9a-f-]{36})\/rename$/.exec(p)
+    if (rename && req.method === 'POST') {
+      const device = load().devices.find(d => d.id === rename[1])
+      if (!device) return send(res, 404, { error: 'No such device.' }), true
+      const name = cleanLabel((await readClaim(req)).name, '')
+      if (!name) return send(res, 400, { error: 'Give it a name.' }), true
+      device.name = name
       save()
       return send(res, 200, { ok: true }), true
     }

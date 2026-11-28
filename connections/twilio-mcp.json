@@ -1,0 +1,26 @@
+{
+  "id": "twilio-mcp",
+  "name": "Twilio Docs (MCP)",
+  "category": "Remote MCP",
+  "auth": {
+    "type": "mcp",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "fields": [],
+    "keyHelp": "Twilio’s remote MCP server searches and reads Twilio’s documentation, with no sign-in. Your account itself stays on the twilio connection, with its key."
+  },
+  "mcp": {
+    "url": "https://mcp.twilio.com/docs",
+    "official": true,
+    "auth": "oauth",
+    "docs": "https://www.twilio.com/docs/ai/mcp"
+  },
+  "read": [],
+  "write": [],
+  "docs": [
+    "https://www.twilio.com/docs/ai/mcp"
+  ],
+  "checked": "2026-11-26",
+  "tested": "mock only; the real sign-in is run by the owner",
+  "notes": "The remote Twilio MCP server is documentation only and needs no sign-in. Account actions (messages, numbers) use the twilio REST connection."
+}

@@ -30,6 +30,18 @@ final class Native {
 
     // ── apps, inputs, launching ───────────────────────────────────────────────────────────────
 
+    /** Whether Home brings LocalHub back. Off by default; the page can offer it as a setting. */
+    @JavascriptInterface
+    public boolean homeWatch() { return activity.prefs.homeWatch(); }
+
+    @JavascriptInterface
+    public void setHomeWatch(boolean on) {
+        if (!activity.pageTrusted) return;
+        activity.prefs.setHomeWatch(on);
+        if (on) HomeWatchService.start(context);
+        else context.stopService(new android.content.Intent(context, HomeWatchService.class));
+    }
+
     @JavascriptInterface
     public String apps() {
         if (!activity.pageTrusted) return "[]";
@@ -52,6 +64,16 @@ final class Native {
         activity.io.execute(() -> {
             if (!activity.apps.launch(packageName)) activity.emit(event("launchFailed").put("pkg", packageName));
         });
+        return true;
+    }
+
+    /** The TV's own browser (BrowserActivity): the page runs on the TV, at full quality. An empty url opens where it was. */
+    @JavascriptInterface
+    public boolean openBrowser(String url) {
+        if (!activity.pageTrusted) return false;
+        android.content.Intent i = new android.content.Intent(activity, BrowserActivity.class);
+        if (url != null && !url.isEmpty()) i.putExtra(BrowserActivity.EXTRA_URL, url);
+        activity.runOnUiThread(() -> activity.startActivity(i));
         return true;
     }
 

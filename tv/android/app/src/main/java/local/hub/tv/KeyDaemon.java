@@ -48,6 +48,20 @@ public final class KeyDaemon {
     private static final int EVIOCGRAB = 0x40044590;
     private static final int EV_KEY = 1;
     private static final long LET_GO_MS = 10_000;
+    // Home held 5 seconds opens LocalHub, or, while it's in front, goes back to Fire TV (Jake, 11-27-2026). A short
+    // press is still Fire TV's Home, and a hold of about a second is still its quick menu.
+    private static final long HOME_TOGGLE_MS = 5_000, HOME_LONG_MS = 700;
+    private static volatile long homeAt = 0;
+    private static volatile boolean homeFired = false;
+
+    /** LocalHub in front: back to Fire TV's home. Otherwise: LocalHub. */
+    private static void toggleLocalHub() {
+        try {
+            if (inLocalHub()) run("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME", "-f", "0x10000000");
+            else run("monkey", "-p", "local.hub.tv", "-c", "android.intent.category.LEANBACK_LAUNCHER", "1");
+            say("home held: " + (inLocalHub() ? "to LocalHub" : "to Fire TV"));
+        } catch (Exception e) { say("home toggle " + e.getMessage()); }
+    }
 
     private static final Map<Integer, String> jobs = new HashMap<>();
     private static Object inputManager, activityManager, powerManager;
@@ -327,6 +341,32 @@ public final class KeyDaemon {
                             if (value == 1) backAt = now;
                             else if (value == 2 && backAt > 0 && now - backAt > LET_GO_MS) letGo(scan);
                             else if (value == 0) { if (backAt > 0 && now - backAt > LET_GO_MS) letGo(scan); backAt = 0; }
+                        }
+                        // Home on the held remote: kept back until it's let go (or held long enough), so a 5-second hold
+                        // can switch between LocalHub and Fire TV without Fire TV's own Home firing first.
+                        if (held && code == KeyEvent.KEYCODE_HOME) {
+                            if (value == 1) {
+                                final long pressedAt = now;
+                                homeAt = pressedAt; homeFired = false;
+                                new Thread(() -> {
+                                    try { Thread.sleep(HOME_TOGGLE_MS); } catch (InterruptedException ignored) { return; }
+                                    if (homeAt == pressedAt && !homeFired) { homeFired = true; toggleLocalHub(); }
+                                }).start();
+                            } else if (value == 0) {
+                                long heldFor = now - homeAt;
+                                boolean fired = homeFired;
+                                homeAt = 0; homeFired = true;
+                                if (!fired) {
+                                    if (heldFor < HOME_LONG_MS) press(KeyEvent.KEYCODE_HOME);
+                                    else {                       // Fire TV's long-press menu, as if held
+                                        long t = SystemClock.uptimeMillis();
+                                        send(KeyEvent.KEYCODE_HOME, scan, KeyEvent.ACTION_DOWN, t, t, device);
+                                        Thread.sleep(900);
+                                        send(KeyEvent.KEYCODE_HOME, scan, KeyEvent.ACTION_UP, t, SystemClock.uptimeMillis(), device);
+                                    }
+                                }
+                            }
+                            continue;
                         }
                         if (value == 2) continue; // Android makes its own repeats
                         if (!held) {

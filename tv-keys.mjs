@@ -21,8 +21,9 @@ export function cleanMap(raw) {
   for (const [k, v] of Object.entries(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}).slice(0, 60)) if (KEY_RE.test(k) && typeof v === 'string' && JOB_RE.test(v)) out[k] = v
   return out
 }
-const STOP = '{ for p in /proc/[0-9]*; do if [ "$(tr \'\\0\' \' \' < $p/cmdline 2>/dev/null | cut -d\' \' -f1)" = localhub.keys ]; then kill ${p#/proc/}; fi; done; } 2>/dev/null; true'
-const RUNNING = '{ for p in /proc/[0-9]*; do if [ "$(tr \'\\0\' \' \' < $p/cmdline 2>/dev/null | cut -d\' \' -f1)" = localhub.keys ]; then echo running; fi; done; } 2>/dev/null; true'
+// pidof, not a walk through /proc: on the TV's CPU the walk (a tr per process) took a third of it for a moment, every minute.
+const STOP = 'p=$(pidof localhub.keys) && kill $p; true'
+const RUNNING = 'pidof localhub.keys >/dev/null && echo running; true'
 // base64 holds nothing a shell could read as anything else.
 export const startCommand = map => `${STOP}; CLASSPATH=$(pm path local.hub.tv | cut -d: -f2) setsid app_process /system/bin --nice-name=localhub.keys local.hub.tv.KeyDaemon ${Buffer.from(JSON.stringify(map)).toString('base64')} >/data/local/tmp/localhub-keys.log 2>&1 </dev/null &`
 

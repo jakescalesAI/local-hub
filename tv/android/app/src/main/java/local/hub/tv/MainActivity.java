@@ -118,6 +118,15 @@ public class MainActivity extends Activity {
         super.onStop();
         stopped = true;
         showVeil();
+        // Covered (the TV's browser, Netflix): its page stops drawing, so it leaves the TV's CPU to what's in front. Its
+        // scripts carry on, so it still hears the laptop's commands. Only this page's: pauseTimers would stop the browser's too.
+        if (web != null) web.onPause();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (web != null) web.onResume();
     }
 
     final Handler ui = new Handler(Looper.getMainLooper());

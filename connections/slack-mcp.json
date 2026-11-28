@@ -1,0 +1,43 @@
+{
+  "id": "slack-mcp",
+  "name": "Slack (MCP)",
+  "category": "Remote MCP",
+  "auth": {
+    "type": "mcp",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "fields": [
+      {
+        "name": "client_id",
+        "label": "Slack app client ID",
+        "secret": false,
+        "placeholder": "1234567890.1234567890"
+      },
+      {
+        "name": "client_secret",
+        "label": "Slack app client secret",
+        "secret": true,
+        "placeholder": "paste the client secret"
+      }
+    ],
+    "signIn": {
+      "kind": "mcpOauth",
+      "clientHelp": "1) Make your own Slack app (internal to your workspace) at https://api.slack.com/apps . 2) OAuth & Permissions, Redirect URLs: add http://127.0.0.1:3100/api/connections/oauth/callback . 3) Turn on the MCP server for the app as Slack’s MCP page says; a workspace admin may need to approve it. 4) Copy the client ID and client secret from Basic Information here, then sign in."
+    },
+    "keyUrl": "https://api.slack.com/apps"
+  },
+  "mcp": {
+    "url": "https://mcp.slack.com/mcp",
+    "official": true,
+    "auth": "oauth",
+    "docs": "https://docs.slack.dev/ai/slack-mcp-server/"
+  },
+  "read": [],
+  "write": [],
+  "docs": [
+    "https://docs.slack.dev/ai/slack-mcp-server/"
+  ],
+  "checked": "2026-11-26",
+  "tested": "mock only; the real sign-in is run by the owner",
+  "notes": "Slack’s MCP server needs the owner’s own Slack app (no self-registration), with user tokens. A user token comes back under authed_user, which the hub reads."
+}
