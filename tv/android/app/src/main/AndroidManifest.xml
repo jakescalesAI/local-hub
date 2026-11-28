@@ -52,6 +52,16 @@
             </intent-filter>
         </activity>
 
+        <!-- The TV's own browser. Not exported: only LocalHub opens it. -->
+        <activity
+            android:name=".BrowserActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="local.hub.tv.browser"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustNothing" />
+
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

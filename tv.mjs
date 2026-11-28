@@ -69,6 +69,9 @@ function hubVersion(here) {
   return VERSION
 }
 
+// The TV's command line, for the other TV modules (tv-web.mjs opens the TV's own browser by it). Set by create().
+export let queueTvCommand = null
+
 export function create({ here }) {
   const uiDir = path.join(here, 'tv', 'ui')
   const whisper = createWhisper(here)
@@ -86,6 +89,7 @@ export function create({ here }) {
   const tvOn = () => Date.now() - lastTvPoll < TV_SEEN
   const tvsOnline = () => waiters.size > 0 || Date.now() - lastPoll < TV_SEEN
 
+  queueTvCommand = raw => queue(raw)
   function queue(raw) {
     const command = cleanCommand(raw)
     if (!command) return null

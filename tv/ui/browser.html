@@ -21,7 +21,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 <div id="stage"></div><div id="msg" role="status"></div>
 <script type="module">
 // The browser this computer runs, on any paired device: the same tabs, live, as on the TV (stream.mjs). Mouse, touch and keyboard.
-import * as Stream from "./stream.js?v=10";
+import * as Stream from "./stream.js?v=12";
+import * as TvWeb from "./tvweb.js?v=2";
 const stage = document.getElementById("stage"), msg = document.getElementById("msg"), q = new URLSearchParams(location.search);
 function fit() { const small = innerWidth <= 700, k = small ? innerWidth / 1920 : Math.min(innerWidth / 1920, innerHeight / 1196); stage.style.top = small ? "0" : "50%"; stage.style.transform = `scale(${k}) translate(-50%, ${small ? 0 : -50}%)`; }
 addEventListener("resize", fit);
@@ -31,7 +32,11 @@ const toast = (s) => { msg.textContent = s; msg.classList.add("on"); clearTimeou
 let left = false;
 Stream.init({ toast, NATIVE: false, native() {}, setOverlay() {}, closed() { left = true; if (parent !== window) parent.postMessage({ hubBrowser: "closed" }, location.origin); else start(); }, changed: start });
 let begun = false;
+// The laptop's browser waits until it's known whether the TV's own browser is open (then that's what this tab shows).
+let tvChecked, tvCheck = new Promise((ok) => (tvChecked = ok));
 async function start() {
+  await tvCheck;
+  if (TvWeb.isOn()) return;
   if (begun && !left) return;
   begun = true;
   left = false;
@@ -41,6 +46,11 @@ async function start() {
   document.getElementById("player")?.classList.add("mouse");
 }
 setInterval(() => document.getElementById("player")?.classList.add("bar"), 800);
+// The TV's own browser (LocalHub 1.0.20 on the TV): "Play on the TV" hands it this page, and then this tab drives the TV.
+// Already open on the TV, this tab goes straight to it; "This computer" comes back to the laptop's browser.
+TvWeb.init({ toast, currentUrl: Stream.currentUrl, left: () => start() });
+const toTv = q.get("tv") === "1";
+TvWeb.liveOnTv().then((live) => { if (toTv && !live) TvWeb.sendToTv(q.get("url") || ""); tvChecked(); if (!live && !toTv) start(); });
 </script>
 </body>
 </html>

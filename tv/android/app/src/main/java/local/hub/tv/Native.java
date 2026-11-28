@@ -67,6 +67,16 @@ final class Native {
         return true;
     }
 
+    /** The TV's own browser (BrowserActivity): the page runs on the TV, at full quality. An empty url opens where it was. */
+    @JavascriptInterface
+    public boolean openBrowser(String url) {
+        if (!activity.pageTrusted) return false;
+        android.content.Intent i = new android.content.Intent(activity, BrowserActivity.class);
+        if (url != null && !url.isEmpty()) i.putExtra(BrowserActivity.EXTRA_URL, url);
+        activity.runOnUiThread(() -> activity.startActivity(i));
+        return true;
+    }
+
     /** The computer's sound, here too (tv-audio.mjs). */
     @JavascriptInterface
     public void playAudio(boolean on) {

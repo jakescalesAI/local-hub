@@ -14,7 +14,7 @@
 // voice) comes from Java through window.LocalHubNative. On a laptop, apps open their websites.
 // ============================================================================
 
-import * as Stream from "./stream.js?v=10";
+import * as Stream from "./stream.js?v=12";
 import * as Panel from "./panel.js?v=16";
 import * as Clock from "./clock.js?v=5";
 import * as Wg from "./widgets.js?v=22";
@@ -871,6 +871,7 @@ function activate() {
   if (it.kind === "hub") return openHubApp();
   if (it.kind === "settings") return openSettings();
   if (it.kind === "addsite") return openModal("Add a website", "Its address, like espn.com or max.com. It opens in the laptop's browser.", "", addSite);
+  if (nativeWeb(it)) return openInStream(it);
   if (it.kind === "site") return Stream.engineFor(it) ? openInStream(it) : toast("The browser runs on the laptop: install Chrome or Chromium there");
   if (it.kind === "input") return launch(it, () => (NATIVE ? native("switchInput", it.id) : true), `Switching to ${it.name}`);
   if (it.stream || (!NATIVE && IN_HUB && Stream.engineFor(it))) return openInStream(it);
@@ -879,8 +880,15 @@ function activate() {
 
 /* The TV's browsers (stream.js): Chromium and Chrome on the laptop, shown full screen here. On a laptop the web
    apps open in them too, inside LocalHub; a new window is only for when this laptop has no browser to use. */
+// On the Fire TV the Browser, and plain web pages, run on the TV itself (BrowserActivity): the TV's own quality and frame
+// rate. The sites that need Chrome's Widevine (Netflix and the rest) still come from the laptop's Chrome.
+// Everything with a web address goes there (saved sites, links from the assistant, YouTube and the like on the web) but the
+// Widevine ones; Chromium is the laptop's on purpose. Android apps have no address, so they launch as always.
+const nativeWeb = (it) => !!(NATIVE && typeof NATIVE.openBrowser === "function" && it && it.id !== "chromium" && !it.pkg
+  && (it.id === "browser" || (/^https?:/.test(it.url || "") && !Stream.needsDrm(it))));
 function openInStream(it) {
   remember(it);
+  if (nativeWeb(it)) { endLaunch?.(); return void native("openBrowser", it.url || ""); }
   const tile = $(`.app[data-i="${ITEMS.indexOf(it)}"] .icon`)?.getBoundingClientRect();
   Stream.open(it, tile).then((ok) => {
     if (ok || !it.url) return;
@@ -894,6 +902,8 @@ function openInStream(it) {
 function openApp(app, windowOnly, sure) {
   if (!sure && LOCK.lockedApp(app.name) && Date.now() - (OPENED[`app:${app.name}`] || 0) >= lockSpan()) { setTimeout(() => { endLaunch(); unlocked(`app:${app.name}`, app.name, () => (NATIVE && app.pkg ? launch(app, () => openApp(app, windowOnly, true)) : openApp(app, windowOnly, true))); }, 50); return "pending"; }
   if (!sure && (app.id === "browser" || app.id === "chromium") && LOCK.locked("browser") && Date.now() - (OPENED.browser || 0) >= lockSpan()) { setTimeout(() => { endLaunch(); unlocked("browser", "Browser", () => openApp(app, windowOnly, true)); }, 50); return "pending"; }
+  // On the Fire TV, the Browser and web pages run on the TV itself (nativeWeb); Chromium and the Widevine sites on the laptop.
+  if (!windowOnly && nativeWeb(app)) { openInStream(app); return true; }
   // The Browser, Chromium and saved websites run on the laptop and show here, on a TV too: not Android apps.
   if (!windowOnly && IN_HUB && (app.stream || app.kind === "site") && Stream.engineFor(app)) { openInStream(app); return true; }
   if (NATIVE) return app.pkg ? native("launch", app.pkg) !== false : false;
@@ -2237,7 +2247,7 @@ function findApp(name) {
 function runIntent(intent) {
   if (intent.type === "launch") {
     say(`Opening ${intent.app.name}.`);
-    if (IN_HUB && (intent.app.stream || intent.app.kind === "site") && Stream.engineFor(intent.app)) return openInStream(intent.app);
+    if (nativeWeb(intent.app) || (IN_HUB && (intent.app.stream || intent.app.kind === "site") && Stream.engineFor(intent.app))) return openInStream(intent.app);
     return launch(intent.app, () => openApp(intent.app));
   }
   if (intent.type === "input") {

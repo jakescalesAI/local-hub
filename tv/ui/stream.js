@@ -56,6 +56,8 @@ const known = () => ENG.chromium || ENG.chrome;
 const has = (id) => !known() || !!ENG[id]?.available;
 
 /** The engine an app opens in, or "" when none can. */
+/** A site that needs Chrome's Widevine to play (only the laptop's Chrome has it; the TV's own browser can't). */
+export const needsDrm = (app) => DRM.has(String(app?.id || ""));
 export function engineFor(app) {
   if (app.stream) return app.stream;
   if (!app.url) return "";
@@ -171,6 +173,8 @@ export function close() {
   H_?.closed?.();
 }
 export const isOpen = () => P.open;
+/** The page the laptop's browser is on, for handing it to the TV's own browser. */
+export const currentUrl = () => (P.open && P.state && /^https?:/.test(P.state.url || "") ? P.state.url : "");
 
 /* ── frames: [u8 kind][u32 length][payload], kind 1 JPEG, kind 2 state ── */
 async function pump(engine) {
