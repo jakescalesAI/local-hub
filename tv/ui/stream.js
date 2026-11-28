@@ -38,7 +38,7 @@ const hub = (p, body) => fetch(p, { method: "POST", headers: { "content-type": "
 let H_ = null; // app.js's hooks: { toast, native, setOverlay, closed, NATIVE }
 const ENG = { chromium: null, chrome: null };
 const P = {
-  open: false, engine: "", app: null, mode: "links", ring: null, cx: W / 2, cy: H / 2, speed: 0, lastDir: "", lastAt: 0,
+  open: false, engine: "", app: null, mode: "cursor", ring: null, cx: W / 2, cy: H / 2, speed: 0, lastDir: "", lastAt: 0,
   bar: 0, barTimer: 0, state: {}, focus: null, typing: null, abort: null, latest: null, decoding: false,
   drawn: 0, fps: 0, size: "", scrollY: 0, live: false, moveTimer: 0, busy: false,
 };
@@ -122,8 +122,10 @@ export async function open(app, from) {
   if (!engine) return false;
   if (ENG[engine] && !ENG[engine].available) { H_?.toast(ENG[engine].message || `${app.name} isn't on this computer`); return "missing"; }
   build();
-  P.open = true; P.engine = engine; P.app = app; P.mode = "links"; P.ring = null; P.cx = W / 2; P.cy = H / 2; P.focus = null; P.state = {}; P.live = false; P.ask = null; P.asked = "";
-  el.classList.remove("live", "typing", "mode-bar", "mouse", "loading", "mode-cursor", "ringed", "asking");
+  P.open = true; P.engine = engine; P.app = app; P.mode = "cursor"; P.ring = null; P.cx = W / 2; P.cy = H / 2; P.focus = null; P.state = {}; P.live = false; P.ask = null; P.asked = "";
+  el.classList.remove("live", "typing", "mode-bar", "mouse", "loading", "ringed", "asking");
+  // A free cursor to start with, moved by the arrows (Jake, 11-27-2026); Menu swaps to jumping between links.
+  el.classList.add("mode-cursor");
   el.style.setProperty("--a-bg", app.bg || "#111");
   el.style.setProperty("--a-fg", app.fg || "#fff");
   const k = document.getElementById("stage")?.getBoundingClientRect();
@@ -511,8 +513,8 @@ export function key(name) {
   if (P.mode === "bar") {
     if (name === "left") P.bar = Math.max(0, P.bar - 1);
     else if (name === "right") P.bar = Math.min(bar().length - 1, P.bar + 1);
-    else if (name === "down" || name === "back") { P.mode = P.lastMode || "links"; P.cy = Math.max(P.cy, 170); paintCursor(); paintRing(); }
-    else if (name === "enter") { const act = bar()[P.bar]?.dataset.act || ""; if (!/^(back|forward|reload|tab:)/.test(act)) { P.mode = P.lastMode || "links"; } barAct(act); }
+    else if (name === "down" || name === "back") { P.mode = P.lastMode || "cursor"; P.cy = Math.max(P.cy, 170); paintCursor(); paintRing(); }
+    else if (name === "enter") { const act = bar()[P.bar]?.dataset.act || ""; if (!/^(back|forward|reload|tab:)/.test(act)) { P.mode = P.lastMode || "cursor"; } barAct(act); }
     else if (name === "menu") { const act = bar()[P.bar]?.dataset.act || ""; if (act.startsWith("tab:")) ask({ title: "Close this tab?", text: bar()[P.bar].getAttribute("aria-label"), no: "Keep it", yes: "Close tab", go: (yes) => yes && nav({ act: "closetab", tab: act.slice(4) }).then((r) => r.left && close()) }); else if ((P.state.tabs || []).length > 1) tabAct(P.state.tab); else startTyping("address"); }
     paintBar();
     return true;

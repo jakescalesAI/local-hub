@@ -14,7 +14,7 @@
 // voice) comes from Java through window.LocalHubNative. On a laptop, apps open their websites.
 // ============================================================================
 
-import * as Stream from "./stream.js?v=8";
+import * as Stream from "./stream.js?v=10";
 import * as Panel from "./panel.js?v=16";
 import * as Clock from "./clock.js?v=5";
 import * as Wg from "./widgets.js?v=22";
