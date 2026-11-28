@@ -127,16 +127,19 @@ public class BrowserActivity extends Activity {
                 fullView = view; fullDone = done;
                 root.addView(view, new FrameLayout.LayoutParams(-1, -1));
                 cursor.setVisibility(View.INVISIBLE);
-                cursor.bringToFront();
             }
             @Override public void onHideCustomView() { leaveFull(); }
         });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
-        // A small view the GPU slides about: moving it repaints nothing (a full-screen one repainted 1920x1080 on every step).
+        // The cursor is a window of its own, 64 px, that the system slides over the page: moving it redraws nothing of the
+        // page (inside the page's window, every step made the TV composite the whole page again, ~26 ms a frame).
         cursor = new Cursor(this);
-        root.addView(cursor, new FrameLayout.LayoutParams(CURSOR, CURSOR, Gravity.TOP | Gravity.START));
         cursor.setVisibility(View.INVISIBLE);
+        cursorWin = new android.widget.PopupWindow(cursor, CURSOR, CURSOR, false);
+        cursorWin.setTouchable(false);
+        cursorWin.setClippingEnabled(false);
+        cursorWin.setAnimationStyle(0);
 
         buildHeader();
         buildRail();
@@ -179,6 +182,7 @@ public class BrowserActivity extends Activity {
     protected void onDestroy() {
         closing();
         alive = false;
+        try { if (cursorWin != null) cursorWin.dismiss(); } catch (Exception ignored) { }
         io.shutdownNow();
         try { root.removeAllViews(); web.destroy(); } catch (Exception ignored) { }
         super.onDestroy();
@@ -218,10 +222,12 @@ public class BrowserActivity extends Activity {
     private boolean moving() { return up || down || left || right; }
 
     private static final int CURSOR = 64;
+    private android.widget.PopupWindow cursorWin;
     private void placeCursor() {
-        if (cx < 0) return;
-        cursor.setTranslationX(cx - CURSOR / 2f);
-        cursor.setTranslationY(cy - CURSOR / 2f);
+        if (cx < 0 || cursorWin == null || root.getWindowToken() == null) return;
+        int x = Math.round(cx - CURSOR / 2f), y = Math.round(cy - CURSOR / 2f);
+        if (!cursorWin.isShowing()) cursorWin.showAtLocation(root, Gravity.TOP | Gravity.START, x, y);
+        else cursorWin.update(x, y, -1, -1);
         if (cursor.getVisibility() != View.VISIBLE && (fullView == null || moving())) cursor.setVisibility(View.VISIBLE);
     }
 
