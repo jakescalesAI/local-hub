@@ -119,7 +119,7 @@ public class BrowserActivity extends Activity {
                 return scheme == null || !(scheme.equals("http") || scheme.equals("https")); // only web pages, here
             }
             @Override public void onPageStarted(WebView v, String url, Bitmap icon) { atTop = atLeft = -1; tell(true); paintHeader(); }
-            @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript("(function(){" + EDIT_JS + "})()", null); tell(false); paintHeader(); center(); placeCursor(); }
+            @Override public void onPageFinished(WebView v, String url) { askEdges(); v.evaluateJavascript("(function(){" + EDIT_JS + "})()", null); tell(false); paintHeader(); center(); placeCursor(); }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { tell(null); paintHeader(); }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -274,9 +274,14 @@ public class BrowserActivity extends Activity {
         askingEdges = true;
         web.evaluateJavascript("(function(){var e=document.scrollingElement||document.documentElement;return (e.scrollTop<=0&&window.scrollY<=0?1:0)+','+(e.scrollLeft<=0&&window.scrollX<=0?1:0);})()", r -> {
             askingEdges = false;
-            try { String[] v = r.replace("\"", "").split(","); atTop = Integer.parseInt(v[0].trim()); atLeft = Integer.parseInt(v[1].trim()); } catch (Exception ignored) { }
+            try { String[] v = r.replace("\"", "").split(","); atTop = Integer.parseInt(v[0].trim()); atLeft = Integer.parseInt(v[1].trim()); } catch (Exception ignored) { return; }
+            // A short press at the edge can end before the answer comes: it still counts.
+            long t = SystemClock.uptimeMillis();
+            if (atTop == 1 && t - pushedUpAt < 600 && cy <= 6 && !headerOpen() && !railOpen()) { pushedUpAt = 0; stopMoving(); openHeader(); }
+            else if (atLeft == 1 && t - pushedLeftAt < 600 && cx <= 6 && !headerOpen() && !railOpen()) { pushedLeftAt = 0; stopMoving(); openRail(); }
         });
     }
+    private long pushedUpAt, pushedLeftAt;
     private int lastScrollY, lastScrollX;
     private boolean stuck(boolean vertical) {
         long t = SystemClock.uptimeMillis();
@@ -311,7 +316,7 @@ public class BrowserActivity extends Activity {
             ny = edge;
             if (dy < 0) {
                 askEdges();
-                if (atTop != 1 && web.canScrollVertically(-1) && !stuck(true)) wheel(0, -Math.max(8f, speed * dt * 1.6f));
+                if (atTop != 1 && web.canScrollVertically(-1) && !stuck(true)) { pushedUpAt = SystemClock.uptimeMillis(); wheel(0, -Math.max(8f, speed * dt * 1.6f)); }
                 else { stopMoving(); openHeader(); return; }
             }
         } else if (ny > h - edge) {
@@ -322,7 +327,7 @@ public class BrowserActivity extends Activity {
             nx = edge;
             if (dx < 0) {
                 askEdges();
-                if (atLeft != 1 && web.canScrollHorizontally(-1) && !stuck(false)) wheel(-Math.max(8f, speed * dt * 1.6f), 0);
+                if (atLeft != 1 && web.canScrollHorizontally(-1) && !stuck(false)) { pushedLeftAt = SystemClock.uptimeMillis(); wheel(-Math.max(8f, speed * dt * 1.6f), 0); }
                 else { stopMoving(); openRail(); return; }
             }
         } else if (nx > w - edge) {
@@ -331,6 +336,8 @@ public class BrowserActivity extends Activity {
         }
         if (ny > edge) stuckY = 0;
         if (nx > edge) stuckX = 0;
+        // Near the top or left: find out now whether the page is at that edge, before the cursor gets there.
+        if ((ny < 120 && dy < 0) || (nx < 120 && dx < 0)) askEdges();
         cx = nx; cy = ny;
         placeCursor();
         long t = SystemClock.uptimeMillis();
@@ -391,6 +398,7 @@ public class BrowserActivity extends Activity {
 
     /** A mouse wheel where the cursor is, so the part of the page under it scrolls (a list inside a page too). Pixels. */
     private void wheel(float dxPx, float dyPx) {
+        atTop = atLeft = -1; // scrolled: the page's last answer about its edges is old
         long t = SystemClock.uptimeMillis();
         // A wheel notch is about 64 px of scrolling in Chromium; the sign is the wheel's: up is positive.
         MotionEvent m = MotionEvent.obtain(t, t, MotionEvent.ACTION_SCROLL, 1, props(MotionEvent.TOOL_TYPE_MOUSE), coords(cx, cy, -dyPx / 64f, dxPx / 64f), 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);

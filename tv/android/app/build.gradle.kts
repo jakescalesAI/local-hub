@@ -31,8 +31,8 @@ android {
         applicationId = "local.hub.tv"
         minSdk = 22
         targetSdk = 28 // deliberately 28: keeps the pre-Android-10 background-start rules the Home button needs
-        versionCode = 131
-        versionName = "1.0.31"
+        versionCode = 132
+        versionName = "1.0.32"
     }
 
     sourceSets {
