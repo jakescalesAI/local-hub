@@ -688,11 +688,15 @@ html.native #hub-chat { zoom: calc(var(--k, .5) * 1.25); }
 .when .when-time { font-size: 92px; line-height: 1; letter-spacing: 0; }
 .when .when-date { font-size: 30px; font-weight: 600; color: rgba(255, 255, 255, .85); padding-left: 4px; }
 .when .when-date, .when.off { display: none; }
-/* Your LocalHub TV widgets (Home, TV view) at the top right of the home screen, like the screensaver's. */
+/* Home's widgets at the top right, laid out as the computer's Home lays them out: its six by four squares, each widget where
+   it is there and as big (13em squares, 1.4em apart: 850 by 562 px here, a little bigger than at 1920 by 1080 on the computer,
+   for a TV seen from the couch), clear of the Favorites row under them. */
 .shelf-title { max-width: 700px; } .shelf-title h1 { padding-bottom: .16em; margin-bottom: -.16em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tileMenuName:empty { display: none; }
 .homew { position: absolute; right: 84px; top: 44px; z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 18px; pointer-events: none; transition: opacity .4s var(--ease); }
-.homew { width: 890px; max-height: 606px; overflow: hidden; padding: 8px; margin: -8px; } .homew .wg { width: 100%; font-size: 14.2px; } .homew .sel { box-shadow: 0 0 0 5px #fff !important; } .homew .mp-art.sel { overflow: visible; }
+.homew { width: auto; max-height: none; overflow: hidden; padding: 8px; margin: -8px; } .homew .wg { --cols: 6; width: 85em; grid-template-rows: repeat(4, 13em); grid-auto-rows: 0; justify-content: start; font-size: 10px; }
+/* A large weather card shows what the computer's does: now and the next hours, without the days. */
+.homew .wg > .w-weather.z-l { font-size: 1.22em; justify-content: space-evenly; } .homew .wg > .w-weather.z-l .wnow > div > span:last-child { display: none; } .homew .wg > .w-weather.z-l :is(.wdays, .whours > :nth-child(n + 5)) { display: none; } .homew .sel { box-shadow: 0 0 0 5px #fff !important; } .homew .mp-art.sel { overflow: visible; }
 /* A widget, opened. */
 .wdetail { position: absolute; inset: 0; z-index: 45; display: none; place-items: center; background: rgba(0, 0, 0, .62); } .wdetail.on { display: grid; }
 .wdetail > div { width: 1000px; max-height: 940px; overflow: hidden; scrollbar-width: none; box-sizing: border-box; padding: 50px 60px; border-radius: 48px; background: var(--ui-panel); box-shadow: var(--ui-edge), 0 40px 100px rgba(0, 0, 0, .6); color: #fff; } .wdetail .wfull { font-size: 21px; } .wdetail .sel { box-shadow: 0 0 0 5px #fff; } .wdetail .wedit, .wdetail .wadd { display: none; }

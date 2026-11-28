@@ -17,7 +17,7 @@
 import * as Stream from "./stream.js?v=12";
 import * as Panel from "./panel.js?v=16";
 import * as Clock from "./clock.js?v=5";
-import * as Wg from "./widgets.js?v=23";
+import * as Wg from "./widgets.js?v=24";
 import * as Files from "./files.js?v=2";
 import { createLock } from "./lock.js?v=2";
 import * as Remote from "./remote.js?v=5";
@@ -1206,8 +1206,9 @@ function paintTiles() {
 /* ── the home screen's widgets (top right) and the widget panel (the row's widgets button) ── */
 // Home's widgets (widgets.js, the same on the computer and the web), at the top right. Where the remote can stop: each widget,
 // or the buttons of one that has some.
-// The same widgets as the computer's Home (the board's "desk" list), drawn the TV's way: one list, so the two always match.
-const BOARD = Wg.createBoard({ screen: "tv", from: "desk", changed: () => { paintHomeWidgets(); paintClock(); if (S.overlay === "wdetail" && WD.k) drawWidget(); }, music: () => MEDIA });
+// The same widgets as the computer's Home (the board's "desk" list), on the computer's grid: six by four squares, each one
+// where it is there and as big, so the two Homes look alike. Only which widgets show is the TV's (no TV remote on the TV).
+const BOARD = Wg.createBoard({ screen: "tv", from: "desk", grid: "desk", changed: () => { paintHomeWidgets(); paintClock(); if (S.overlay === "wdetail" && WD.k) drawWidget(); }, music: () => MEDIA });
 const SBOARD = Wg.createBoard({ screen: "saver", changed: () => { if (S.overlay === "saver") paintSaverHud(); }, music: () => MEDIA });
 const boardHTML = () => (BOARD.ready() ? BOARD.html() : Wg.drawItem({ k: "m", id: "music", size: "w" }, { music: MEDIA }));
 setInterval(() => {
@@ -1256,9 +1257,9 @@ function widgetMenu(k) {
   const it = BOARD.items().find((x) => x.k === k), w = it && Wg.W[it.id];
   if (!w) return addWidgetMenu();
   const l = BOARD.list(), i = l.findIndex((x) => x.k === k);
-  showMenu(w.label, [...(w.sizes.length > 1 ? Wg.fitting(l, it, "tv").map((z) => ({ id: `wd:z:${k}:${z}`, label: Wg.SIZE_NAMES[z] + (it.size === z ? "  ✓" : ""), ic: SYM.move })) : []), ...(i > 0 ? [{ id: `wd:up:${k}`, label: "Move earlier", ic: SYM.move }] : []), ...(i < l.length - 1 ? [{ id: `wd:dn:${k}`, label: "Move later", ic: SYM.move }] : []), { id: `wd:rm:${k}`, label: "Remove", ic: SYM.trash }, { id: "wd:add", label: "Add a widget", ic: SYM.plus }]);
+  showMenu(w.label, [...(w.sizes.length > 1 ? Wg.fitting(l, it, "desk").map((z) => ({ id: `wd:z:${k}:${z}`, label: Wg.SIZE_NAMES[z] + (it.size === z ? "  ✓" : ""), ic: SYM.move })) : []), ...(i > 0 ? [{ id: `wd:up:${k}`, label: "Move earlier", ic: SYM.move }] : []), ...(i < l.length - 1 ? [{ id: `wd:dn:${k}`, label: "Move later", ic: SYM.move }] : []), { id: `wd:rm:${k}`, label: "Remove", ic: SYM.trash }, { id: "wd:add", label: "Add a widget", ic: SYM.plus }]);
 }
-const addWidgetMenu = () => showMenu("Add a widget", Object.entries(Wg.W).filter(([id, w]) => Wg.can(id, "tv") && Wg.fitting(BOARD.list(), { k: "new", id, size: w.def }, "tv").length).map(([id, w]) => ({ id: `wd:new:${id}`, label: w.label, ic: SYM.plus })));
+const addWidgetMenu = () => showMenu("Add a widget", Object.entries(Wg.W).filter(([id, w]) => Wg.can(id, "tv") && Wg.fitting(BOARD.list(), { k: "new", id, size: w.def }, "desk").length).map(([id, w]) => ({ id: `wd:new:${id}`, label: w.label, ic: SYM.plus })));
 function showMenu(name, menu) {
   S.menu = menu;
   S.menuAt = 0;
@@ -1272,9 +1273,9 @@ function showMenu(name, menu) {
 function widgetPick(a) {
   const [act, k, z] = a.split(":"), l = BOARD.items().map((x) => ({ ...x })), i = l.findIndex((x) => x.k === k);
   if (act === "add") return setTimeout(addWidgetMenu, 60);
-  if (act === "new") { const nk = BOARD.newKey(); S.zone = "player"; S.mp = nk; const ok = Wg.fitting(BOARD.list(), { k: nk, id: k, size: Wg.W[k].def }, "tv"); return saveBoard([...l, { k: nk, id: k, size: ok.includes(Wg.W[k].def) ? Wg.W[k].def : ok.at(-1) }], `Added ${Wg.W[k].label}`); }
+  if (act === "new") { const nk = BOARD.newKey(); S.zone = "player"; S.mp = nk; const ok = Wg.fitting(BOARD.list(), { k: nk, id: k, size: Wg.W[k].def }, "desk"); return saveBoard([...l, { k: nk, id: k, size: ok.includes(Wg.W[k].def) ? Wg.W[k].def : ok.at(-1) }], `Added ${Wg.W[k].label}`); }
   if (i < 0) return;
-  if (act === "z") { const next = Wg.place(l, "tv", k, { size: z }); return next ? saveBoard(next) : toast("No room for that size"); }
+  if (act === "z") { const next = Wg.place(l, "desk", k, { size: z }); return next ? saveBoard(next) : toast("No room for that size"); }
   else if (act === "rm") l.splice(i, 1);
   else { const j = i + (act === "up" ? -1 : 1); if (!l[j]) return; [l[i], l[j]] = [l[j], l[i]]; for (const x of l) delete x.at; }
   saveBoard(l);
@@ -1430,7 +1431,7 @@ let mediaTimer = null;
 let HUB_MEDIA = null, HUB_LYRICS, SYS = null, sysAt = 0;
 async function readHubMusic() {
   if (!IN_HUB || document.hidden || (S.overlay && S.overlay !== "wpanel" && S.overlay !== "wdetail" && S.overlay !== "saver") || (S.view !== "home" && S.overlay !== "saver")) return;
-  try { const t = performance.now(), r = await ((e) => { if (e) delete window.__early["/api/music"]; return e || fetch("/api/music", { cache: "no-store" }); })(window.__early?.["/api/music"]), j = r.ok ? await r.json() : null, n = j?.now; if (j) HUB_LYRICS = !!j.lyrics; HUB_MEDIA = n && n.from !== "tv" && n.title ? Panel.noted(n, (t + performance.now()) / 2) : null; } catch { /* as it was: one missed ask isn't silence */ }
+  try { const t = performance.now(), r = await ((e) => { if (e) delete window.__early["/api/music"]; return e || fetch("/api/music", { cache: "no-store" }); })(window.__early?.["/api/music"]), j = r.ok ? await r.json() : null, n = j?.now; if (j) HUB_LYRICS = !!j.lyrics; HUB_MEDIA = n && n.title ? Panel.noted(n, (t + performance.now()) / 2) : null; } catch { /* as it was: one missed ask isn't silence */ }
   // The computer's card, a few times a minute: the TV has better things to do.
   let sysNew = false;
   if (false) { sysAt = Date.now(); try { const r = await fetch("/api/desk/system", { cache: "no-store" }); SYS = r.ok ? await r.json() : null; sysNew = true; } catch { SYS = null; } }
@@ -1448,8 +1449,11 @@ setInterval(() => { if (document.hidden || (S.overlay && S.overlay !== "wpanel" 
 setTimeout(readHubMusic, 2500);
 function readMedia() {
   const own = NATIVE ? safeJson(native("media", "state"), {}) || {} : {};
-  // What plays here, if it says what; else the computer's song (paused too); else that something plays here.
-  MEDIA = own.title || !HUB_MEDIA ? Panel.noted(own) : { ...HUB_MEDIA, hub: true };
+  // The hub's song, as the computer's Home shows it (paused too), and its buttons work the hub's player. What plays on the TV
+  // itself only when the hub has nothing, or has a song paused while the TV plays one, or the hub's song is this TV's
+  // (its own session says more, and its buttons are quicker).
+  const hub = HUB_MEDIA && !(own.title && (HUB_MEDIA.from === "tv" || (!HUB_MEDIA.playing && own.playing)));
+  MEDIA = hub ? { ...HUB_MEDIA, hub: true } : Panel.noted(own);
 }
 // Ten seconds a press, and several presses are one move.
 let skipTo = null, skipTimer = 0;
@@ -1874,7 +1878,10 @@ function tick() {
 const CLOCK = () => Clock.of(BOARD.D.board?.data?.clock || SBOARD.D.board?.data?.clock);
 function paintClock(d = Clock.now()) {
   const c = CLOCK();
-  Clock.paint($("#clock"), prefs.homeClock === "Time" ? { ...c, date: "off" } : c, { now: d, h24: prefs.clock === "24-hour", scale: c.size / 100, maxW: 690, maxH: 400 });
+  // As on the computer: as wide as there is room for left of the widgets (34 px clear of them), and above the app's name.
+  const g = $("#homeW .wg")?.getBoundingClientRect(), at = $("#clock").getBoundingClientRect(), k = Number(getComputedStyle(document.documentElement).getPropertyValue("--k")) || 1;
+  const maxW = g?.width ? Math.max(300, Math.round((g.left - at.left) / k - 34)) : 690;
+  Clock.paint($("#clock"), prefs.homeClock === "Time" ? { ...c, date: "off" } : c, { now: d, h24: prefs.clock === "24-hour", scale: c.size / 100, maxW, maxH: 400 });
 }
 setInterval(() => { if (document.hidden || !CLOCK().secs) return; if (S.overlay === "saver") paintSaverClock(); else if (!S.overlay && S.view === "home") paintClock(); }, 1000);
 const CLOCK_SET = { clockStyle: ["style", Clock.STYLES], clockFont: ["font", Clock.FONTS], clockColor: ["color", { "#ffffff": "White", "#ffd60a": "Yellow", "#ff9f0a": "Orange", "#ff453a": "Red", "#ff375f": "Pink", "#bf5af2": "Purple", "#0a84ff": "Blue", "#64d2ff": "Light blue", "#30d158": "Green" }], clockSize: ["size", { 60: "Small", 100: "Medium", 140: "Large", 180: "Extra large" }], clockDate: ["date", Clock.DATES] };
@@ -2639,10 +2646,11 @@ document.addEventListener("keydown", (e) => {
 /* ── the sidebar (Netflix-style): Home, Assistant, Browser, Screensaver, Settings ─────────────────
    Collapsed it is a column of icons; with focus on it, a panel slides out with the labels. Both are
    transforms and opacity only, over the frozen glass, so opening it costs the GPU nothing to draw. */
+// In the computer's order (Home, Browser, Assistant, Files), with the Screensaver as the TV's own; no Devices here.
 const RAIL = [
   { id: "home", label: "Home", ic: sym('<path d="M3 11 12 3l9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/>') },
-  { id: "assistant", label: "Assistant", ic: sym('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/>') },
   { id: "browser", label: "Browser", ic: sym('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>') },
+  { id: "assistant", label: "Assistant", ic: sym('<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/>') },
   { id: "files", label: "Files", ic: sym('<path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>') },
   { id: "saver", label: "Screensaver", ic: sym('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>') },
   { id: "overlay", label: "Sidebar", ic: Panel.IC.side, foot: true },

@@ -178,11 +178,14 @@ export function drawItem(it, D, edit, phone, place, sizes) {
   return `<div class="wg-i z-${z} w-${it.id}${w.bare ? " bare" : ""}${place === null ? " nofit" : ""}"${place ? ` style="grid-area:${place[1]}/${place[0]}/span ${place[3]}/span ${place[2]}"` : ""} data-k="${it.k}" data-wid="${it.id}"${edit ? ' draggable="true"' : ` role="group" tabindex="0" aria-label="${esc(w.label)}"`}>${body}${tools}</div>`;
 }
 /** A screen's board: keeps the list and its data fresh, and says when there is something new to draw. */
-export function createBoard({ screen, changed, music, from }) {
+export function createBoard({ screen, changed, music, from, grid }) {
   const keep = from || screen; // the board list it reads and saves: another screen's, to share it
+  // The grid it is laid out on: another screen's (its room, sizes and places), to look the same. Which widgets it may
+  // show is still its own screen's to say.
+  const room = grid || screen;
   const D = {}, at = {}, busy = {};
   let items = null, stamp = 0, posting = 0;
-  const fits = () => { const l = list(), p = pack(l, screen); return l.filter((x) => p.at.has(x.k)); };
+  const fits = () => { const l = list(), p = pack(l, room); return l.filter((x) => p.at.has(x.k)); };
   const post = (body) => fetch("/api/board", { method: "POST", headers: { "content-type": "application/json", "x-hub": "1" }, body: JSON.stringify(body) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const list = () => (items || []).filter((x) => can(x.id, screen));
   async function ask(id) {
@@ -206,7 +209,7 @@ export function createBoard({ screen, changed, music, from }) {
     D, list, post,
     items: () => items || [],
     ready: () => !!items,
-    pack: () => pack(list(), screen),
+    pack: () => pack(list(), room),
     /** The ones there is room for, in order. */
     fits,
     refresh(more = []) {
@@ -233,11 +236,11 @@ export function createBoard({ screen, changed, music, from }) {
     /** @param more cards that aren't from here, { k, size }, placed after these: the second thing returned is where they go */
     html(edit, more = []) {
       if (music) D.music = music();
-      const l = list(), p = pack([...l, ...more], screen);
+      const l = list(), p = pack([...l, ...more], room);
       this.at = p.at;
-      const room = ROOM[screen] || ROOM.desk, ghosts = [];
-      if (edit && screen !== "phone") for (let r = 1; r <= (screen === "side" ? Math.max(0, ...[...p.at.values()].map((x) => x[1] + x[3] - 1)) + 1 : room[1]); r++) for (let c = 1; c <= room[0]; c++) if (![...p.at.values()].some(([x, y, w, h]) => c >= x && c < x + w && r >= y && r < y + h)) ghosts.push(`<button type="button" class="wg-ghost" data-k="g-${c}-${r}" data-we="add:${c},${r}" style="grid-area:${r}/${c}" aria-label="Add a widget here">${G.plus}</button>`);
-      return l.filter((it) => p.at.has(it.k)).map((it) => drawItem(it, D, edit, screen === "phone", p.at.get(it.k) || null, edit ? fitting(l, it, screen) : undefined)).join("") + ghosts.join("");
+      const cells = ROOM[room] || ROOM.desk, ghosts = [];
+      if (edit && room !== "phone") for (let r = 1; r <= (room === "side" ? Math.max(0, ...[...p.at.values()].map((x) => x[1] + x[3] - 1)) + 1 : cells[1]); r++) for (let c = 1; c <= cells[0]; c++) if (![...p.at.values()].some(([x, y, w, h]) => c >= x && c < x + w && r >= y && r < y + h)) ghosts.push(`<button type="button" class="wg-ghost" data-k="g-${c}-${r}" data-we="add:${c},${r}" style="grid-area:${r}/${c}" aria-label="Add a widget here">${G.plus}</button>`);
+      return l.filter((it) => p.at.has(it.k)).map((it) => drawItem(it, D, edit, screen === "phone", p.at.get(it.k) || null, edit ? fitting(l, it, room) : undefined)).join("") + ghosts.join("");
     },
     newKey: () => `w${(Date.now() + ++stamp).toString(36)}`,
     /** A button in a widget. Returns true when it was one. */
