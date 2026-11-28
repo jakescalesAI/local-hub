@@ -46,12 +46,13 @@ export function cleanWebCommand(raw) {
 }
 
 export function create() {
-  let seq = 0, cmds = [], polledAt = 0, watchedAt = 0
+  let seq = 0, cmds = [], polledAt = 0, watchedAt = 0, listening = 0
   let state = { open: false }
   let frame = { n: 0, at: 0, jpg: null }
   const waiters = new Set(), frameWaiters = new Set()
   const tvHere = () => Date.now() - polledAt < STALE_MS
-  const live = () => tvHere() && state.open === true
+  // An open browser always has a request waiting here; one that was killed (an install, a crash) stops asking.
+  const live = () => state.open === true && (listening > 0 || Date.now() - polledAt < 3000)
 
   function push(c) {
     seq += 1
@@ -87,6 +88,7 @@ export function create() {
       if (!Number.isInteger(after) || after > seq) return send(res, 200, { seq, cmds: [], watch: out.watch, ...(hello ? { hello } : {}) }), true
       if (!out.cmds.length) {
         const wait = Math.min(WAIT_MS, Math.max(0, Number(url.searchParams.get('wait') || 0) * 1000))
+        listening += 1
         await new Promise(done => {
           const fin = () => { clearTimeout(t); waiters.delete(fin); done() }
           // The watching flag changing is news too: the TV starts or stops sending pictures.
@@ -95,9 +97,11 @@ export function create() {
           const tick = setInterval(() => { if ((Date.now() - watchedAt < WATCH_MS) !== was) fin() }, 500)
           const fin2 = () => { clearInterval(tick); fin() }
           waiters.add(fin2)
-          req.on('close', fin2)
+          res.on('close', fin2)
           setTimeout(() => clearInterval(tick), wait + 50)
-        })
+        }).finally(() => { listening -= 1 })
+        // A request dropped by the TV's end isn't it asking.
+        if (res.destroyed) return true
         polledAt = Date.now()
         out = pick()
       }

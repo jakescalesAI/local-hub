@@ -85,3 +85,20 @@ test('a hub that started again takes an open TV browser as open, and asks where 
     assert.equal((await (await j(base, '/api/tv/web/status')).json()).live, false)
   } finally { close() }
 })
+
+test('a TV browser that was killed (it stops asking) isn\'t taken as open', async () => {
+  const { base, close } = await serve()
+  try {
+    const first = await (await j(base, '/api/tv/web/next?wait=0')).json()
+    await j(base, '/api/tv/web/state', { open: true, url: 'https://example.com/' })
+    const ac = new AbortController()
+    const waiting = fetch(`${base}/api/tv/web/next?after=${first.seq}&wait=20`, { signal: ac.signal }).catch(() => {})
+    await new Promise(r => setTimeout(r, 3300))
+    assert.equal((await (await j(base, '/api/tv/web/status')).json()).live, true)
+    ac.abort(); await waiting
+    await new Promise(r => setTimeout(r, 100))
+    assert.equal((await (await j(base, '/api/tv/web/status')).json()).live, false)
+    // A page to go to then opens it again, by the TV's usual line.
+    assert.equal((await (await j(base, '/api/tv/web/cmd', { type: 'go', url: 'example.com' })).json()).opened, true)
+  } finally { close() }
+})
