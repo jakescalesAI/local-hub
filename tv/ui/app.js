@@ -117,6 +117,8 @@ const S = {
   launched: null,
 };
 let ITEMS = [];
+// The computer's own marks for sites whose page icon isn't theirs (Gmail's page gives Google's G).
+const DESK_MARKS = { gmail: "./brands/gmail-color.svg" };
 let DESK_OF = new Map(); // a Favorites tile that is one of the computer's favorites -> its id there (desk.mjs)
 let FAVS = []; // the Favorites row: apps you picked (tv.favorites), or one tile saying how
 let APPS = [];
@@ -342,7 +344,7 @@ function loadItems() {
     const a = (desk.apps || []).find((x) => x.id === id);
     if (!a) return null;
     const it = APPS.find((x) => nameKey(x.name) === nameKey(a.name))
-      || (/^https?:/.test(a.url) ? { id: `desk:${a.id}`, kind: "site", name: a.name, url: a.url, bg: "#ffffff", fg: "#111215", letter: a.name.slice(0, 1).toUpperCase(), siteIcon: `/api/hub/site-icon?url=${encodeURIComponent(a.url)}`, wordmark: wordmarkFor(a.name) } : null);
+      || (/^https?:/.test(a.url) ? { id: `desk:${a.id}`, kind: "site", name: a.name, url: a.url, bg: "#ffffff", fg: "#111215", letter: a.name.slice(0, 1).toUpperCase(), siteIcon: DESK_MARKS[a.id] || `/api/hub/site-icon?url=${encodeURIComponent(a.url)}`, wordmark: wordmarkFor(a.name) } : null);
     if (it) DESK_OF.set(it.id, a.id);
     return it;
   }).filter(Boolean) : [];
