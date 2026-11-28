@@ -536,9 +536,9 @@ public class BrowserActivity extends Activity {
             if (headerOpen() && dn && code == KeyEvent.KEYCODE_DPAD_DOWN && address.isFocused()) { closeHeader(); return true; }
             return super.dispatchKeyEvent(e);
         }
-        // A text box on the page has the TV's keyboard: it takes the keys.
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null && imm.isAcceptingText() && web.hasFocus() && code != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
+        // While the TV's keyboard is up it gets the remote's keys itself, so the ones that reach here are the cursor's,
+        // text box or not (Android goes on saying the page "accepts text" after its box loses focus, and OK went to the
+        // page instead of clicking). Letters from a keyboard plugged into the TV fall through to the page below.
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP: up = dn; if (dn) startLoop(); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN: down = dn; if (dn) startLoop(); return true;
