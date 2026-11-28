@@ -22,7 +22,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 <script type="module">
 // The browser this computer runs, on any paired device: the same tabs, live, as on the TV (stream.mjs). Mouse, touch and keyboard.
 import * as Stream from "./stream.js?v=12";
-import * as TvWeb from "./tvweb.js?v=3";
+import * as TvWeb from "./tvweb.js?v=4";
 const stage = document.getElementById("stage"), msg = document.getElementById("msg"), q = new URLSearchParams(location.search);
 function fit() { const small = innerWidth <= 700, k = small ? innerWidth / 1920 : Math.min(innerWidth / 1920, innerHeight / 1196); stage.style.top = small ? "0" : "50%"; stage.style.transform = `scale(${k}) translate(-50%, ${small ? 0 : -50}%)`; }
 addEventListener("resize", fit);

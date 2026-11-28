@@ -27,14 +27,16 @@ const CSS = `
 #tvweb .tw-screen { max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; width: 100%; object-fit: contain; background: #000; cursor: pointer; user-select: none; -webkit-user-drag: none; outline: 0; }
 #tvweb .tw-wait { position: absolute; inset: 0; display: grid; place-items: center; color: #9a9ca5; font-size: 16px; text-align: center; padding: 24px; pointer-events: none; }
 #tvweb .tw-wait[hidden] { display: none; }
-#tvweb .tw-screen:not([src]) { visibility: hidden; }
+#tvweb img.tw-screen:not([src]) { visibility: hidden; }
+#tvweb .tw-screen[hidden] { display: none; }
+#tvweb .tw-stage:has(.tw-video:not([hidden])) img.tw-screen { display: none; }
 #tvweb .tw-take { padding: 0 16px; width: auto !important; height: 34px !important; background: #2a2b31 !important; font: 600 13px Inter, system-ui, sans-serif; white-space: nowrap; }
 .tw-send { position: fixed; right: 18px; top: 18px; z-index: 19; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 12px; height: 40px; border: 0; border-radius: 99px; background: #23406f; color: #e6efff; font: 600 14px Inter, system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
 .tw-send:hover { background: #2c4f88; } .tw-send svg { width: 20px; height: 20px; } .tw-send[hidden] { display: none; }
 @media (max-width: 700px) { #tvweb .tw-badge span { display: none; } .tw-send { top: auto; bottom: 18px; } }
 `;
 
-let el, img, waitMsg, addr, sendBtn, on = false, frameN = 0, framing = false, st = {}, hooks = {};
+let el, img, cv, waitMsg, addr, sendBtn, on = false, frameN = 0, framing = false, st = {}, hooks = {};
 
 export const isOn = () => on;
 
@@ -52,9 +54,10 @@ export function init(h = {}) {
       <button class="tw-take" data-a="here" title="Back to this computer's browser">This computer</button>
       <button data-a="close" title="Close the browser on the TV">${ICON.close}</button>
     </div>
-    <div class="tw-stage"><img class="tw-screen" alt="The TV's browser" tabindex="0"><div class="tw-wait">Opening the browser on the TV…</div></div>`;
+    <div class="tw-stage"><img class="tw-screen" alt="The TV's browser" tabindex="0"><canvas class="tw-screen tw-video" width="1280" height="720" tabindex="0" hidden></canvas><div class="tw-wait">Opening the browser on the TV…</div></div>`;
   document.body.append(el);
-  img = el.querySelector(".tw-screen");
+  img = el.querySelector("img.tw-screen");
+  cv = el.querySelector("canvas.tw-video");
   waitMsg = el.querySelector(".tw-wait");
   addr = el.querySelector(".tw-addr");
   sendBtn = document.createElement("button");
@@ -80,15 +83,16 @@ export function init(h = {}) {
 
   // The mouse: a click is a press on the TV, moving it moves the TV's cursor (a few times a second), the wheel scrolls.
   const at = (e) => {
-    const r = img.getBoundingClientRect(), k = Math.min(r.width / 16, r.height / 9), w = 16 * k, h = 9 * k;
+    const r = e.currentTarget.getBoundingClientRect(), k = Math.min(r.width / 16, r.height / 9), w = 16 * k, h = 9 * k;
     const x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
     return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
   };
-  img.addEventListener("click", (e) => { const p = at(e); img.focus(); if (p) { flush(); cmd({ type: "tap", ...p }); } });
+  const both = (type, fn, o) => { img.addEventListener(type, fn, o); cv.addEventListener(type, fn, o); };
+  both("click", (e) => { const p = at(e); e.currentTarget.focus(); if (p) { flush(); cmd({ type: "tap", ...p }); } });
   let movedAt = 0;
-  img.addEventListener("mousemove", (e) => { const now = performance.now(); if (now - movedAt < 120) return; movedAt = now; const p = at(e); if (p) cmd({ type: "move", ...p }, true); });
+  both("mousemove", (e) => { const now = performance.now(); if (now - movedAt < 120) return; movedAt = now; const p = at(e); if (p) cmd({ type: "move", ...p }, true); });
   let wheel = { dx: 0, dy: 0, t: 0, p: null };
-  img.addEventListener("wheel", (e) => {
+  both("wheel", (e) => {
     e.preventDefault();
     const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
     wheel.dx += e.deltaX * k * 1.5; wheel.dy += e.deltaY * k * 1.5; wheel.p = at(e);
@@ -159,12 +163,15 @@ function enter() {
   waitMsg.hidden = !!(st.open && frameN);
   img.focus();
   paint();
-  frames();
+  // The TV's real screen as video (tv-screen.mjs: H.264 over the TV's debugging connection, decoded here), smooth and
+  // full frame rate; still pictures from the TV's browser only where video can't be had.
+  video().then((ok) => { if (!ok && on) frames(); });
   hooks.entered?.();
 }
 
 function leave() {
   on = false;
+  vid?.stop.abort();
   el.classList.remove("on");
   sendBtn.hidden = !st.native;
   hooks.left?.();
@@ -188,4 +195,61 @@ async function frames() {
       waitMsg.hidden = true;
     }
   } finally { framing = false; }
+}
+
+// The TV's screen as video: the same stream and decoder as the Devices tab's TV mirror (tabs/tvlook.js).
+const bytes = (...l) => { const o = new Uint8Array(l.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of l) { o.set(x, i); i += x.length; } return o; };
+let vid = null;
+async function video() {
+  if (!("VideoDecoder" in window) || vid) return !!vid;
+  const stop = new AbortController(), g = cv.getContext("2d", { alpha: false, desynchronized: true });
+  let dec = null, head = [], conf = null, got = false;
+  const reset = (all) => { try { dec?.close(); } catch {} dec = null; if (all) { head = []; conf = null; } };
+  const frame = (f) => { try { g.drawImage(f, 0, 0, 1280, 720); } finally { f.close(); } if (!got) { got = true; cv.hidden = false; waitMsg.hidden = true; } };
+  const make = () => { dec = new VideoDecoder({ output: frame, error: () => reset() }); dec.configure(conf); };
+  let r;
+  try { r = await fetch("/api/tv/screen", { cache: "no-store", signal: stop.signal, headers: { "x-hub": "1" } }); } catch { return false; }
+  if (!r.ok || !on) { stop.abort(); return false; }
+  const me = vid = { stop };
+  const nal = (n) => {
+    const type = n[n[2] === 1 ? 3 : 4] & 31, ts = performance.now() * 1000;
+    if (type === 7) { reset(true); head = [n]; const o = n[2] === 1 ? 4 : 5; conf = { codec: `avc1.${[n[o], n[o + 1], n[o + 2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`, optimizeForLatency: true }; make(); }
+    else if (type === 8) head.push(n);
+    else if (type === 5 && conf && dec?.state !== "configured") { make(); dec.decode(new EncodedVideoChunk({ type: "key", timestamp: ts, data: bytes(...head, n) })); dec._key = true; }
+    else if (!dec || dec.state !== "configured") return;
+    else if (type === 5) { dec.decode(new EncodedVideoChunk({ type: "key", timestamp: ts, data: bytes(...head, n) })); dec._key = true; }
+    else if (type === 1 && dec._key) dec.decode(new EncodedVideoChunk({ type: "delta", timestamp: ts, data: n }));
+  };
+  // No picture in a while: still pictures instead.
+  const late = setTimeout(() => { if (!got && vid === me) { stop.abort(); } }, 7000);
+  (async () => {
+    const rd = r.body.getReader();
+    let buf = new Uint8Array(0);
+    try {
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done || !on) break;
+        buf = buf.length ? bytes(buf, value) : value;
+        let i = 0;
+        while (buf.length - i >= 5) {
+          const len = new DataView(buf.buffer, buf.byteOffset + i + 1, 4).getUint32(0);
+          if (buf.length - i < 5 + len) break;
+          const body = buf.slice(i + 5, i + 5 + len), kind = buf[i];
+          i += 5 + len;
+          if (kind === 1) { try { nal(body); } catch { reset(); } }
+        }
+        buf = buf.subarray(i);
+      }
+    } catch {}
+    clearTimeout(late);
+    reset(true);
+    stop.abort();
+    if (vid === me) vid = null;
+    cv.hidden = true;
+    if (!on) return;
+    // It dropped (the TV slept, the hub restarted) or never started: try video again, still pictures meanwhile.
+    if (!got) return void frames();
+    setTimeout(() => { if (on) video().then((ok) => { if (!ok && on) frames(); }); }, 1500);
+  })();
+  return true;
 }
