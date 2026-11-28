@@ -97,6 +97,9 @@ public class BrowserActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        // Handed focus while the TV isn't in touch mode (never, on a TV), a WebView moves the page's focus to its first
+        // link: a click on a text box lost it to that link a moment later, and the keyboard with it.
+        s.setNeedInitialFocus(false);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setUseWideViewPort(true);
@@ -327,7 +330,7 @@ public class BrowserActivity extends Activity {
         float x = cx, y = cy;
         MotionEvent d = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 1, props(MotionEvent.TOOL_TYPE_FINGER), coords(x, y, 0, 0), 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         MotionEvent u = MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_UP, 1, props(MotionEvent.TOOL_TYPE_FINGER), coords(x, y, 0, 0), 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        web.requestFocus();
+        if (!web.hasFocus()) web.requestFocus();
         web.dispatchTouchEvent(d);
         web.dispatchTouchEvent(u);
         d.recycle(); u.recycle();
@@ -337,8 +340,6 @@ public class BrowserActivity extends Activity {
             if (r == null || !r.contains("edit")) return;
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm == null || isKeyboardUp()) return;
-            web.requestFocus();
-            imm.restartInput(web);
             imm.showSoftInput(web, 0);
         }), 180);
     }
@@ -461,7 +462,7 @@ public class BrowserActivity extends Activity {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(address.getWindowToken(), 0);
         header.animate().alpha(0f).translationY(-40f).setDuration(140).withEndAction(() -> header.setVisibility(View.GONE)).start();
-        web.requestFocus();
+        if (!web.hasFocus()) web.requestFocus();
         if (cy < 140) { cy = 160; placeCursor(); }
     }
 
@@ -502,7 +503,7 @@ public class BrowserActivity extends Activity {
     private void closeRail() {
         if (!railOpen()) return;
         rail.animate().alpha(0f).translationX(-60f).setDuration(140).withEndAction(() -> rail.setVisibility(View.GONE)).start();
-        web.requestFocus();
+        if (!web.hasFocus()) web.requestFocus();
         if (cx < 120) { cx = 140; placeCursor(); }
     }
 
@@ -677,7 +678,7 @@ public class BrowserActivity extends Activity {
         }
         long t = SystemClock.uptimeMillis();
         int meta = shift ? KeyEvent.META_SHIFT_ON : 0;
-        web.requestFocus();
+        if (!web.hasFocus()) web.requestFocus();
         // Straight to the page, past this activity's own handling of the arrows.
         web.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, meta));
         web.dispatchKeyEvent(new KeyEvent(t, t + 30, KeyEvent.ACTION_UP, code, 0, meta));
