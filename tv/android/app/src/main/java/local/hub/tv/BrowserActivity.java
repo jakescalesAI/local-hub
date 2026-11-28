@@ -381,12 +381,23 @@ public class BrowserActivity extends Activity {
         d.recycle(); u.recycle();
         // A click on a text box opens the TV's keyboard at once (on its own the WebView only focuses the box, and a second
         // click opened it). A click from a computer does the same: its view shows the TV's screen, keyboard and all.
-        ui.postDelayed(() -> web.evaluateJavascript("(function(){" + EDIT_JS + "return a&&a===document.activeElement?'edit':'';})()", r -> {
-            if (r == null || !r.contains("edit")) return;
+        // Some sites focus a text box of their own a moment after the click (YouTube's search opens a search screen and
+        // focuses its box there), so this looks again for about a second, and stops once the keyboard is up.
+        final int mine = ++clicks;
+        for (int at : new int[] { 180, 450, 800, 1200 }) ui.postDelayed(() -> keyboardIfTyping(mine), at);
+    }
+
+    private int clicks, keyboardFor;
+
+    private void keyboardIfTyping(int click) {
+        if (click != clicks || keyboardFor == click || !alive) return;
+        web.evaluateJavascript("(function(){" + EDIT_JS + "return ed(document.activeElement)?'edit':'';})()", r -> {
+            if (r == null || !r.contains("edit") || click != clicks || keyboardFor == click) return;
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm == null || isKeyboardUp()) return;
-            imm.showSoftInput(web, 0);
-        }), 180);
+            if (imm == null) return;
+            keyboardFor = click;
+            if (!isKeyboardUp()) imm.showSoftInput(web, 0);
+        });
     }
 
     private boolean isKeyboardUp() {
