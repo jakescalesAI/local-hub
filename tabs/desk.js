@@ -11,6 +11,8 @@
   const L = (bg, d, fg = '#fff') => ({ bg, fg, d })
   const M = (bg, box, art) => ({ bg, art: `<svg viewBox="${box}" aria-hidden="true">${art}</svg>` }) // a mark in its own colours
   const BRAND = {
+    // Apple Music installed from the Microsoft Store: Windows hands over a plain grey square for its icon.
+    applemusic: L('linear-gradient(160deg,#fb5c74,#fa233b)', '<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.6" cy="17.5" r="2.4"/><circle cx="16.6" cy="15.5" r="2.4"/>'),
     gmaps: L('linear-gradient(155deg,#34a853,#14612b)', '<path d="M12 21s-7-6.4-7-11.5a7 7 0 0 1 14 0C19 14.6 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/>'),
     outlook: L('linear-gradient(155deg,#0f78d4,#083f73)', '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="m3.5 8 8.5 6 8.5-6"/>'),
     gmail: M('#fff', '52 42 88 66', '<path fill="#4285f4" d="M58 108h14V74L52 59v43c0 3.32 2.69 6 6 6"/><path fill="#34a853" d="M120 108h14c3.32 0 6-2.69 6-6V59l-20 15"/><path fill="#fbbc04" d="M120 48v26l20-15v-8c0-7.42-8.47-11.65-14.4-7.2"/><path fill="#ea4335" d="M72 74V48l24 18 24-18v26L96 92"/><path fill="#c5221f" d="M52 51v8l20 15V48l-5.6-4.2c-5.94-4.45-14.4-.22-14.4 7.2"/>'),
