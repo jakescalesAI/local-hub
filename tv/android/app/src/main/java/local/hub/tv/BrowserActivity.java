@@ -331,6 +331,21 @@ public class BrowserActivity extends Activity {
         web.dispatchTouchEvent(d);
         web.dispatchTouchEvent(u);
         d.recycle(); u.recycle();
+        // A click on a text box opens the TV's keyboard at once (on its own the WebView only focuses the box, and a second
+        // click opened it). A click from a computer does the same: its view shows the TV's screen, keyboard and all.
+        ui.postDelayed(() -> web.evaluateJavascript("(function(){" + EDIT_JS + "return a&&a===document.activeElement?'edit':'';})()", r -> {
+            if (r == null || !r.contains("edit")) return;
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm == null || imm.isActive(web) && isKeyboardUp()) return;
+            web.requestFocus();
+            imm.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT);
+        }), 180);
+    }
+
+    private boolean isKeyboardUp() {
+        android.graphics.Rect r = new android.graphics.Rect();
+        root.getWindowVisibleDisplayFrame(r);
+        return root.getRootView().getHeight() - r.height() > root.getRootView().getHeight() / 5;
     }
 
     private void hover() {

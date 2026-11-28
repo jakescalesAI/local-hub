@@ -84,8 +84,9 @@ export function create() {
         return { seq, cmds: cmds.filter(x => x.seq > n).map(x => x.c), watch: Date.now() - watchedAt < WATCH_MS, ...(hello ? { hello } : {}) }
       }
       let out = pick()
-      // A hub that restarted counts from 0 again: the TV starts over from now.
-      if (!Number.isInteger(after) || after > seq) return send(res, 200, { seq, cmds: [], watch: out.watch, ...(hello ? { hello } : {}) }), true
+      // A browser just opened starts from now (an old "close" isn't for it). A hub that restarted counts from 0 again:
+      // what's waited since the restart is for it, then the count from here.
+      if (!Number.isInteger(after) || after > seq) return send(res, 200, { seq, cmds: after > seq ? cmds.map(x => x.c) : [], watch: out.watch, ...(hello ? { hello } : {}) }), true
       if (!out.cmds.length) {
         const wait = Math.min(WAIT_MS, Math.max(0, Number(url.searchParams.get('wait') || 0) * 1000))
         listening += 1

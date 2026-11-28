@@ -136,10 +136,11 @@ export function create({ here }) {
       if (after == null || after === '') return send(res, 200, { seq }), true
       const n = Number(after)
       if (!Number.isInteger(n) || n < 0) return send(res, 400, { error: 'after must be a whole number' }), true
-      // A number from before the hub restarted (it counts from 0 again): start over from now, or the TV would wait
-      // for the count to pass its old number and miss everything until then.
-      if (n > seq) return send(res, 200, { seq }), true
-      const found = nextAfter(n)
+      // A number from before the hub restarted (it counts from 0 again): from the start of this hub's count, or the TV
+      // would wait for the count to pass its old number. What's waiting (all since the restart) is still for it: the TV
+      // asleep behind its screensaver when a computer sent it something asks again only when it wakes.
+      const found = nextAfter(n > seq ? 0 : n)
+      if (n > seq && !found) return send(res, 200, { seq }), true
       if (found) return send(res, 200, { seq: found.seq, command: found.command }), true
       const wait = Math.min(MAX_WAIT, Math.max(0, Number(url.searchParams.get('wait') || 0) * 1000))
       if (!wait) return noContent(res), true
