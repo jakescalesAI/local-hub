@@ -294,6 +294,12 @@ public class BrowserActivity extends Activity {
         return t - stuckX > 330;
     }
 
+    private void press() {
+        boolean first = !looping;
+        startLoop();
+        if (first) step(16f);
+    }
+
     private void startLoop() {
         center();
         if (looping) return;
@@ -581,10 +587,12 @@ public class BrowserActivity extends Activity {
         // text box or not (Android goes on saying the page "accepts text" after its box loses focus, and OK went to the
         // page instead of clicking). Letters from a keyboard plugged into the TV fall through to the page below.
         switch (code) {
-            case KeyEvent.KEYCODE_DPAD_UP: up = dn; if (dn) startLoop(); return true;
-            case KeyEvent.KEYCODE_DPAD_DOWN: down = dn; if (dn) startLoop(); return true;
-            case KeyEvent.KEYCODE_DPAD_LEFT: left = dn; if (dn) startLoop(); return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: right = dn; if (dn) startLoop(); return true;
+            // Each press moves at once (one frame's step), so even the quickest tap moves the cursor, and a tap at the top
+            // or left edge opens the header or sidebar; held, the loop carries on.
+            case KeyEvent.KEYCODE_DPAD_UP: up = dn; if (dn) press(); return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN: down = dn; if (dn) press(); return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT: left = dn; if (dn) press(); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: right = dn; if (dn) press(); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER: case KeyEvent.KEYCODE_BUTTON_A:
                 if (dn && e.getRepeatCount() == 0) click();
                 return true;
