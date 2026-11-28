@@ -118,7 +118,7 @@ public class BrowserActivity extends Activity {
                 String scheme = r.getUrl().getScheme();
                 return scheme == null || !(scheme.equals("http") || scheme.equals("https")); // only web pages, here
             }
-            @Override public void onPageStarted(WebView v, String url, Bitmap icon) { tell(true); paintHeader(); }
+            @Override public void onPageStarted(WebView v, String url, Bitmap icon) { atTop = atLeft = -1; tell(true); paintHeader(); }
             @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript("(function(){" + EDIT_JS + "})()", null); tell(false); paintHeader(); center(); placeCursor(); }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { tell(null); paintHeader(); }
         });
@@ -264,6 +264,19 @@ public class BrowserActivity extends Activity {
     // Pushing at the top (or left) edge of a page the WebView says can still scroll that way, but which doesn't move
     // (Wikipedia's search page after its keyboard): after a third of a second the header (or sidebar) opens anyway.
     private long stuckY, stuckX;
+    // The page's own answer, which the WebView's canScroll isn't: Wikipedia's search page, no taller than the screen and
+    // at the top, was said to scroll up. 1 at the edge, 0 not, -1 not known yet (a new page). Asked while the cursor
+    // pushes at an edge, one question at a time; the answer is there a frame or two later.
+    private volatile int atTop = -1, atLeft = -1;
+    private boolean askingEdges;
+    private void askEdges() {
+        if (askingEdges) return;
+        askingEdges = true;
+        web.evaluateJavascript("(function(){var e=document.scrollingElement||document.documentElement;return (e.scrollTop<=0&&window.scrollY<=0?1:0)+','+(e.scrollLeft<=0&&window.scrollX<=0?1:0);})()", r -> {
+            askingEdges = false;
+            try { String[] v = r.replace("\"", "").split(","); atTop = Integer.parseInt(v[0].trim()); atLeft = Integer.parseInt(v[1].trim()); } catch (Exception ignored) { }
+        });
+    }
     private int lastScrollY, lastScrollX;
     private boolean stuck(boolean vertical) {
         long t = SystemClock.uptimeMillis();
@@ -297,7 +310,8 @@ public class BrowserActivity extends Activity {
         if (ny < edge) {
             ny = edge;
             if (dy < 0) {
-                if (web.canScrollVertically(-1) && !stuck(true)) wheel(0, -Math.max(8f, speed * dt * 1.6f));
+                askEdges();
+                if (atTop != 1 && web.canScrollVertically(-1) && !stuck(true)) wheel(0, -Math.max(8f, speed * dt * 1.6f));
                 else { stopMoving(); openHeader(); return; }
             }
         } else if (ny > h - edge) {
@@ -307,7 +321,8 @@ public class BrowserActivity extends Activity {
         if (nx < edge) {
             nx = edge;
             if (dx < 0) {
-                if (web.canScrollHorizontally(-1) && !stuck(false)) wheel(-Math.max(8f, speed * dt * 1.6f), 0);
+                askEdges();
+                if (atLeft != 1 && web.canScrollHorizontally(-1) && !stuck(false)) wheel(-Math.max(8f, speed * dt * 1.6f), 0);
                 else { stopMoving(); openRail(); return; }
             }
         } else if (nx > w - edge) {
