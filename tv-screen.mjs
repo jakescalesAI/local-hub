@@ -31,6 +31,7 @@ export function nalCutter(out) {
       for (let i; (i = start(buf, 4)) > 0;) { out(buf.subarray(0, i)); buf = buf.subarray(i) }
     },
     flush() { if (buf.length > 4) { out(buf); buf = Buffer.alloc(0) } },
+    get pending() { return buf.length },
   }
 }
 export const nalType = n => n[n[2] === 1 ? 3 : 4] & 31
@@ -94,6 +95,11 @@ export function lowDelaySps(nal) {
 }
 const packet = (kind, body) => { const h = Buffer.alloc(5); h[0] = kind; h.writeUInt32BE(body.length, 1); return Buffer.concat([h, body]) }
 const MAX_HELD = 8 * 2 ** 20
+// How long the TV's video goes quiet before the last picture is taken as whole. A picture only ends where the next
+// begins, so a still screen's last one is sent after a quiet moment; but a big picture can pause on its way over Wi-Fi,
+// and sent in two halves both are broken, and every picture after builds on the damage (half-drawn, smeared pages on
+// the laptop until the next whole picture). Small pictures go after 60 ms; big ones are given longer.
+export const quietFor = pending => (pending > 48 * 1024 ? 350 : pending > 8 * 1024 ? 150 : 60)
 
 export function create({ here }) {
   const adbPath = () => hubConfig().tv?.adb || 'adb'
@@ -121,7 +127,7 @@ export function create({ here }) {
       heldSize += p.length
       tell(p)
     })
-    me.stdout.on('data', d => { if (me !== video) return; cut.push(d); clearTimeout(t); t = setTimeout(() => me === video && cut.flush(), 25); if (heldSize > 4 * MAX_HELD) me.kill() })
+    me.stdout.on('data', d => { if (me !== video) return; cut.push(d); clearTimeout(t); t = setTimeout(() => me === video && cut.flush(), quietFor(cut.pending)); if (heldSize > 4 * MAX_HELD) me.kill() })
     me.on('error', () => {})
     // It stops by itself after three minutes (Android's limit): another follows on.
     me.on('close', () => { clearTimeout(t); if (video === me) { video = null; if (viewers.size) setTimeout(startVideo, Date.now() - begun < 2000 ? 2500 : 0) } })

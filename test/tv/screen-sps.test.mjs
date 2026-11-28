@@ -20,3 +20,12 @@ test('a header it can\'t read is left as it was', () => {
     assert.ok(lowDelaySps(b).equals(b))
   }
 })
+
+test('a big picture is given longer to arrive whole before it is sent', async () => {
+  const { quietFor, nalCutter } = await import('../../tv-screen.mjs')
+  assert.ok(quietFor(200) < quietFor(20_000) && quietFor(20_000) < quietFor(150_000))
+  assert.ok(quietFor(150_000) >= 300)
+  // The cutter says how much it holds.
+  const got = []; const c = nalCutter(n => got.push(n))
+  c.push(Buffer.from('000000016742', 'hex')); assert.equal(c.pending, 6); c.flush(); assert.equal(got.length, 1); assert.equal(c.pending, 0)
+})
