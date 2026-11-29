@@ -48,19 +48,18 @@ public final class KeyDaemon {
     private static final int EVIOCGRAB = 0x40044590;
     private static final int EV_KEY = 1;
     private static final long LET_GO_MS = 10_000;
-    // Home held 5 seconds opens LocalHub, or, while it's in front, goes back to Fire TV (Jake, 11-27-2026). A short
+    // Home held 5 seconds opens LocalHub, from anywhere (Jake, 11-28-2026; it used to switch back to Fire TV). A short
     // press is still Fire TV's Home, and a hold of about a second is still its quick menu.
     private static final long HOME_TOGGLE_MS = 5_000, HOME_LONG_MS = 700;
     private static volatile long homeAt = 0;
     private static volatile boolean homeFired = false;
 
-    /** LocalHub in front: back to Fire TV's home. Otherwise: LocalHub. */
-    private static void toggleLocalHub() {
+    /** Home held 5 seconds: LocalHub's Home, from anywhere (Jake, 11-28-2026: it opens LocalHub, it doesn't switch away). */
+    private static void openLocalHub() {
         try {
-            if (inLocalHub()) run("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME", "-f", "0x10000000");
-            else run("monkey", "-p", "local.hub.tv", "-c", "android.intent.category.LEANBACK_LAUNCHER", "1");
-            say("home held: " + (inLocalHub() ? "to LocalHub" : "to Fire TV"));
-        } catch (Exception e) { say("home toggle " + e.getMessage()); }
+            run("am", "start", "-n", "local.hub.tv/.MainActivity", "--es", "button", "home", "-f", "0x10000000");
+            say("home held: LocalHub");
+        } catch (Exception e) { say("home held " + e.getMessage()); }
     }
 
     private static final Map<Integer, String> jobs = new HashMap<>();
@@ -143,17 +142,26 @@ public final class KeyDaemon {
         synchronized (System.out) { System.out.println(s); System.out.flush(); }
     }
 
-    private static boolean inLocalHub() {
+    private static ComponentName top() {
         try {
             Object[] a = new Object[tasks.getParameterTypes().length];
             a[0] = 1;
             for (int i = 1; i < a.length; i++) a[i] = 0;
             List<?> l = (List<?>) tasks.invoke(activityManager, a);
-            ComponentName top = (ComponentName) l.get(0).getClass().getField("topActivity").get(l.get(0));
-            return "local.hub.tv".equals(top.getPackageName());
+            return (ComponentName) l.get(0).getClass().getField("topActivity").get(l.get(0));
         } catch (Exception e) {
-            return false;
+            return null;
         }
+    }
+
+    private static boolean inLocalHub() {
+        ComponentName t = top();
+        return t != null && "local.hub.tv".equals(t.getPackageName());
+    }
+
+    private static boolean inBrowser() {
+        ComponentName t = top();
+        return t != null && "local.hub.tv".equals(t.getPackageName()) && t.getClassName().endsWith("BrowserActivity");
     }
 
     private static boolean system(int code) {
@@ -350,14 +358,17 @@ public final class KeyDaemon {
                                 homeAt = pressedAt; homeFired = false;
                                 new Thread(() -> {
                                     try { Thread.sleep(HOME_TOGGLE_MS); } catch (InterruptedException ignored) { return; }
-                                    if (homeAt == pressedAt && !homeFired) { homeFired = true; toggleLocalHub(); }
+                                    if (homeAt == pressedAt && !homeFired) { homeFired = true; openLocalHub(); }
                                 }).start();
                             } else if (value == 0) {
                                 long heldFor = now - homeAt;
                                 boolean fired = homeFired;
                                 homeAt = 0; homeFired = true;
                                 if (!fired) {
-                                    if (heldFor < HOME_LONG_MS) press(KeyEvent.KEYCODE_HOME);
+                                    // In LocalHub's browser, Home is LocalHub's Home (Fire TV's left the browser running
+                                    // behind it, and looked like a crash). On LocalHub's own Home, and everywhere else, Fire TV's.
+                                    if (heldFor < HOME_LONG_MS && inBrowser()) openLocalHub();
+                                    else if (heldFor < HOME_LONG_MS) press(KeyEvent.KEYCODE_HOME);
                                     else {                       // Fire TV's long-press menu, as if held
                                         long t = SystemClock.uptimeMillis();
                                         send(KeyEvent.KEYCODE_HOME, scan, KeyEvent.ACTION_DOWN, t, t, device);

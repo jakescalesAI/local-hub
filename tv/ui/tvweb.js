@@ -37,6 +37,8 @@ const CSS = `
 `;
 
 let el, img, cv, waitMsg, addr, sendBtn, on = false, frameN = 0, framing = false, st = {}, hooks = {};
+// Video is showing: the still pictures stop (each one makes the TV draw its whole page again, in software).
+let vidOk = false;
 
 export const isOn = () => on;
 
@@ -183,7 +185,10 @@ async function frames() {
   framing = true;
   let lastUrl = "";
   try {
-    while (on) {
+    let tried = Date.now();
+    while (on && !vidOk) {
+      // Video every so often while on still pictures (it may not have been ready, or the TV was restarting LocalHub).
+      if (!vid && Date.now() - tried > 15000) { tried = Date.now(); video(); }
       let r;
       try { r = await get(`/api/tv/web/frame?after=${frameN}`); } catch { await new Promise((ok) => setTimeout(ok, 1500)); continue; }
       if (r.status !== 200) { if (r.status !== 204) await new Promise((ok) => setTimeout(ok, 1500)); continue; }
@@ -205,7 +210,7 @@ async function video() {
   const stop = new AbortController(), g = cv.getContext("2d", { alpha: false, desynchronized: true });
   let dec = null, head = [], conf = null, got = false;
   const reset = (all) => { try { dec?.close(); } catch {} dec = null; if (all) { head = []; conf = null; } };
-  const frame = (f) => { try { g.drawImage(f, 0, 0, 1280, 720); } finally { f.close(); } if (!got) { got = true; cv.hidden = false; waitMsg.hidden = true; } };
+  const frame = (f) => { try { g.drawImage(f, 0, 0, 1280, 720); } finally { f.close(); } if (!got) { got = true; vidOk = true; cv.hidden = false; waitMsg.hidden = true; } };
   const make = () => { dec = new VideoDecoder({ output: frame, error: () => reset() }); dec.configure(conf); };
   let r;
   try { r = await fetch("/api/tv/screen", { cache: "no-store", signal: stop.signal, headers: { "x-hub": "1" } }); } catch { return false; }
@@ -246,10 +251,13 @@ async function video() {
     stop.abort();
     if (vid === me) vid = null;
     cv.hidden = true;
+    vidOk = false;
     if (!on) return;
-    // It dropped (the TV slept, the hub restarted) or never started: try video again, still pictures meanwhile.
-    if (!got) return void frames();
-    setTimeout(() => { if (on) video().then((ok) => { if (!ok && on) frames(); }); }, 1500);
+    // It dropped (the TV slept, LocalHub on it restarted, the hub restarted) or never started: still pictures meanwhile,
+    // and video again in a moment. It used to give up on video for good when a stream ended before its first picture
+    // (as one does while the TV restarts LocalHub), and the still pictures went on for as long as the view was open.
+    frames();
+    setTimeout(() => { if (on) video(); }, got ? 1500 : 5000);
   })();
   return true;
 }

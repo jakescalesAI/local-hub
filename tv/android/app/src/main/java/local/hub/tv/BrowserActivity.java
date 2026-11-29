@@ -72,13 +72,14 @@ public class BrowserActivity extends Activity {
     private View fullView;
     private WebChromeClient.CustomViewCallback fullDone;
 
-    private float cx = -1, cy = -1;
-    private boolean up, down, left, right;
+    // Written by the cursor's own thread (its motion) and the main one (clicks, the computer's moves): volatile.
+    private volatile float cx = -1, cy = -1;
+    private volatile boolean up, down, left, right;
     private float speed;
     private long lastFrame;
-    private boolean looping, alive;
+    private volatile boolean looping;
+    private boolean alive;
     private volatile boolean watched;
-    private long hoverAt;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -129,20 +130,19 @@ public class BrowserActivity extends Activity {
                 if (fullView != null) { done.onCustomViewHidden(); return; }
                 fullView = view; fullDone = done;
                 root.addView(view, new FrameLayout.LayoutParams(-1, -1));
-                cursor.setVisibility(View.INVISIBLE);
+                showCursor(false);
             }
             @Override public void onHideCustomView() { leaveFull(); }
         });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
         // The cursor is a window of its own, 64 px, that the system slides over the page: moving it redraws nothing of the
-        // page (inside the page's window, every step made the TV composite the whole page again, ~26 ms a frame).
-        cursor = new Cursor(this);
-        cursor.setVisibility(View.INVISIBLE);
-        cursorWin = new android.widget.PopupWindow(cursor, CURSOR, CURSOR, false);
-        cursorWin.setTouchable(false);
-        cursorWin.setClippingEnabled(false);
-        cursorWin.setAnimationStyle(0);
+        // page (inside the page's window, every step made the TV composite the whole page again, ~26 ms a frame). And it
+        // lives on a thread of its own, with its own frame clock: the page's frames take ~70 ms on the TV (more with a
+        // video), and on the main thread every one of them held up the cursor's next step, so it jumped instead of gliding.
+        cursorThread = new android.os.HandlerThread("cursor", android.os.Process.THREAD_PRIORITY_DISPLAY);
+        cursorThread.start();
+        ch = new Handler(cursorThread.getLooper());
 
         buildHeader();
         buildRail();
@@ -167,9 +167,12 @@ public class BrowserActivity extends Activity {
         else if (web.getUrl() == null) web.loadUrl(HOME);
     }
 
+    private volatile boolean shown;
+
     @Override
     protected void onResume() {
         super.onResume();
+        shown = true;
         web.onResume();
         tell(null);
     }
@@ -185,7 +188,10 @@ public class BrowserActivity extends Activity {
     protected void onDestroy() {
         closing();
         alive = false;
-        try { if (cursorWin != null) cursorWin.dismiss(); } catch (Exception ignored) { }
+        ch.post(() -> {
+            try { if (cursorWm != null && cursor != null) cursorWm.removeViewImmediate(cursor); } catch (Exception ignored) { }
+            cursorThread.quitSafely();
+        });
         io.shutdownNow();
         try { root.removeAllViews(); web.destroy(); } catch (Exception ignored) { }
         super.onDestroy();
@@ -195,9 +201,14 @@ public class BrowserActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        shown = false;
         // Behind another app (Home on the remote): a computer shouldn't drive a page nobody can see. Going to a page from
         // the computer brings it back to the front, by LocalHub's usual way of opening it.
         if (!isFinishing()) gone();
+        // And the page rests: a video left playing behind went on downloading (~2.7 Mbit/s) and drawing, on a TV short of
+        // memory, and made everything else slow.
+        try { web.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})", null); } catch (Exception ignored) { }
+        web.onPause();
     }
 
     private void closing() {
@@ -237,13 +248,58 @@ public class BrowserActivity extends Activity {
     private boolean moving() { return up || down || left || right; }
 
     private static final int CURSOR = 64;
-    private android.widget.PopupWindow cursorWin;
+    private android.os.HandlerThread cursorThread;
+    private Handler ch;                                   // the cursor's thread
+    private WindowManager cursorWm;
+    private WindowManager.LayoutParams cursorLp;
+    private volatile boolean cursorShown = true;
+    private boolean cursorQueued;
+
+    /** Moves the cursor's window to (cx, cy): from any thread, done on the cursor's. Several in a frame make one move. */
     private void placeCursor() {
-        if (cx < 0 || cursorWin == null || root.getWindowToken() == null) return;
+        if (cx < 0 || ch == null) return;
+        synchronized (this) { if (cursorQueued) return; cursorQueued = true; }
+        ch.post(moveCursor);
+    }
+
+    private final Runnable moveCursor = () -> {
+        synchronized (this) { cursorQueued = false; }
+        if (cx < 0) return;
         int x = Math.round(cx - CURSOR / 2f), y = Math.round(cy - CURSOR / 2f);
-        if (!cursorWin.isShowing()) cursorWin.showAtLocation(root, Gravity.TOP | Gravity.START, x, y);
-        else cursorWin.update(x, y, -1, -1);
-        if (cursor.getVisibility() != View.VISIBLE && (fullView == null || moving())) cursor.setVisibility(View.VISIBLE);
+        try {
+            if (cursor == null) {
+                android.os.IBinder token = root.getWindowToken();
+                if (token == null) return;
+                cursor = new Cursor(this);
+                cursorWm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                cursorLp = new WindowManager.LayoutParams(CURSOR, CURSOR, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+                cursorLp.gravity = Gravity.TOP | Gravity.START;
+                cursorLp.token = token;
+                cursorLp.windowAnimations = 0;
+                cursorLp.x = x; cursorLp.y = y;
+                cursor.setVisibility(cursorShown && (fullView == null || moving()) ? View.VISIBLE : View.INVISIBLE);
+                cursorWm.addView(cursor, cursorLp);
+                return;
+            }
+            if (cursorLp.x != x || cursorLp.y != y) { cursorLp.x = x; cursorLp.y = y; cursorWm.updateViewLayout(cursor, cursorLp); }
+            int want = cursorShown && (fullView == null || moving()) ? View.VISIBLE : View.INVISIBLE;
+            if (cursor.getVisibility() != want) cursor.setVisibility(want);
+        } catch (Exception ignored) { }
+    };
+
+    /** The cursor shown or hidden (the sidebar, a video's full screen): from any thread. */
+    private void showCursor(boolean on) {
+        cursorShown = on;
+        if (ch != null) ch.post(() -> { if (cursor != null) cursor.setVisibility(on && (fullView == null || moving()) ? View.VISIBLE : View.INVISIBLE); });
+    }
+
+    private void pressCursor() {
+        if (ch == null) return;
+        ch.post(() -> { if (cursor != null) { cursor.press = 0.7f; cursor.invalidate(); } });
+        ch.postDelayed(() -> { if (cursor != null) { cursor.press = 1f; cursor.invalidate(); } }, 140);
     }
 
     private void center() {
@@ -257,7 +313,7 @@ public class BrowserActivity extends Activity {
             float dt = lastFrame == 0 ? 16f : Math.min(50f, now - lastFrame);
             lastFrame = now;
             step(dt);
-            Choreographer.getInstance().postFrameCallback(this);
+            if (looping) Choreographer.getInstance().postFrameCallback(this); // the cursor thread's own clock
         }
     };
 
@@ -294,19 +350,18 @@ public class BrowserActivity extends Activity {
         return t - stuckX > 330;
     }
 
+    /** An arrow pressed (main thread): the cursor's thread moves it a step at once and keeps moving it while held. */
     private void press() {
-        boolean first = !looping;
-        startLoop();
-        if (first) step(16f);
-    }
-
-    private void startLoop() {
         center();
-        if (looping) return;
-        looping = true;
-        lastFrame = 0;
-        speed = 0.45f; // px per ms to start: about 7 px a frame
-        Choreographer.getInstance().postFrameCallback(frame);
+        if (ch == null) return;
+        ch.post(() -> {
+            if (looping) return;
+            looping = true;
+            lastFrame = 0;
+            speed = 0.45f; // px per ms to start: about 7 px a frame
+            step(16f);
+            if (looping) Choreographer.getInstance().postFrameCallback(frame);
+        });
     }
 
     // The speed climbs while held (to about 2.2 px/ms, a screen's width in under a second), and starts slow, so a tap moves
@@ -317,37 +372,54 @@ public class BrowserActivity extends Activity {
         if (dx != 0 && dy != 0) { dx *= 0.7071f; dy *= 0.7071f; }
         float w = root.getWidth(), h = root.getHeight(), edge = 4f;
         float nx = cx + dx * speed * dt, ny = cy + dy * speed * dt;
-        // The edges: the top opens the header once the page can't go further up, the left the sidebar; otherwise the page scrolls.
-        if (ny < edge) {
-            ny = edge;
-            if (dy < 0) {
-                askEdges();
-                if (atTop != 1 && web.canScrollVertically(-1) && !stuck(true)) { pushedUpAt = SystemClock.uptimeMillis(); wheel(0, -Math.max(8f, speed * dt * 1.6f)); }
-                else { stopMoving(); openHeader(); return; }
-            }
-        } else if (ny > h - edge) {
-            ny = h - edge;
-            if (dy > 0) wheel(0, Math.max(8f, speed * dt * 1.6f));
-        }
-        if (nx < edge) {
-            nx = edge;
-            if (dx < 0) {
-                askEdges();
-                if (atLeft != 1 && web.canScrollHorizontally(-1) && !stuck(false)) { pushedLeftAt = SystemClock.uptimeMillis(); wheel(-Math.max(8f, speed * dt * 1.6f), 0); }
-                else { stopMoving(); openRail(); return; }
-            }
-        } else if (nx > w - edge) {
-            nx = w - edge;
-            if (dx > 0) wheel(Math.max(8f, speed * dt * 1.6f), 0);
-        }
-        if (ny > edge) stuckY = 0;
-        if (nx > edge) stuckX = 0;
+        float push = Math.max(8f, speed * dt * 1.6f);
+        // The edges: the top opens the header once the page can't go further up, the left the sidebar; otherwise the page
+        // scrolls. The page is the main thread's: the cursor's thread only says where it's pushing.
+        if (ny < edge) { ny = edge; if (dy < 0) edge(0, -push); }
+        else if (ny > h - edge) { ny = h - edge; if (dy > 0) edge(0, push); }
+        if (nx < edge) { nx = edge; if (dx < 0) edge(-push, 0); }
+        else if (nx > w - edge) { nx = w - edge; if (dx > 0) edge(push, 0); }
         // Near the top or left: find out now whether the page is at that edge, before the cursor gets there.
-        if ((ny < 120 && dy < 0) || (nx < 120 && dx < 0)) askEdges();
+        boolean near = (ny < 120 && dy < 0) || (nx < 120 && dx < 0);
+        boolean away = ny > edge, awayX = nx > edge;
         cx = nx; cy = ny;
-        placeCursor();
-        long t = SystemClock.uptimeMillis();
-        if (t - hoverAt > 120) { hoverAt = t; hover(); }
+        moveCursor.run();
+        ui.post(() -> {
+            if (away) stuckY = 0;
+            if (awayX) stuckX = 0;
+            if (near) askEdges();
+        });
+        // No hovering while the cursor moves: on a busy page (YouTube) each hover can start a preview or a highlight,
+        // and each repaint of the page is ~70 ms on the TV. The page hears where the cursor is once it comes to rest.
+        restHover();
+    }
+
+    // Pushes at the edges, added up between the main thread's turns so a slow page frame doesn't queue up dozens.
+    private float pushX, pushY;
+    private boolean pushQueued;
+    private void edge(float x, float y) {
+        synchronized (this) { pushX += x; pushY += y; if (pushQueued) return; pushQueued = true; }
+        ui.post(() -> {
+            float px, py;
+            synchronized (this) { px = pushX; py = pushY; pushX = pushY = 0; pushQueued = false; }
+            if (headerOpen() || railOpen()) return;
+            if (py < 0) {
+                askEdges();
+                if (atTop != 1 && web.canScrollVertically(-1) && !stuck(true)) { pushedUpAt = SystemClock.uptimeMillis(); wheel(0, py); }
+                else { stopMoving(); openHeader(); return; }
+            } else if (py > 0) wheel(0, py);
+            if (px < 0) {
+                askEdges();
+                if (atLeft != 1 && web.canScrollHorizontally(-1) && !stuck(false)) { pushedLeftAt = SystemClock.uptimeMillis(); wheel(px, 0); }
+                else { stopMoving(); openRail(); }
+            } else if (px > 0) wheel(px, 0);
+        });
+    }
+
+    private final Runnable rested = () -> { if (!moving()) hover(); };
+    private void restHover() {
+        ui.removeCallbacks(rested);
+        ui.postDelayed(rested, 140);
     }
 
     private void stopMoving() { up = down = left = right = false; looping = false; }
@@ -369,8 +441,7 @@ public class BrowserActivity extends Activity {
 
     private void click() {
         center();
-        cursor.press = 0.7f; cursor.invalidate(); placeCursor();
-        ui.postDelayed(() -> { cursor.press = 1f; cursor.invalidate(); }, 140);
+        pressCursor(); placeCursor();
         long t = SystemClock.uptimeMillis();
         float x = cx, y = cy;
         MotionEvent d = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 1, props(MotionEvent.TOOL_TYPE_FINGER), coords(x, y, 0, 0), 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
@@ -523,45 +594,128 @@ public class BrowserActivity extends Activity {
         if (cy < 140) { cy = 160; placeCursor(); }
     }
 
+    // LocalHub's own sidebar, as the TV page draws it (tv/ui/app.js RAIL and styles.css .rail): the full height of the
+    // screen, the LocalHub mark and name at the top, Home to Screensaver in the middle (the computer's order: Home,
+    // Browser, Assistant, Files), Sidebar and Settings at the foot,
+    // icon and name on each. Up and down walk it, OK goes there (back in LocalHub), right or Back closes it.
+    private static final String[][] RAIL = {
+        {"home", "Home"}, {"browser", "Browser"}, {"assistant", "Assistant"}, {"files", "Files"}, {"saver", "Screensaver"},
+        {"overlay", "Sidebar"}, {"settings", "Settings"},
+    };
+    private static final int RAIL_FOOT = 5, RAIL_W = 460;
+    private final java.util.ArrayList<LinearLayout> railRows = new java.util.ArrayList<>();
+    private int railSel = 1;
+
     private void buildRail() {
         rail = new LinearLayout(this);
         rail.setOrientation(LinearLayout.VERTICAL);
-        rail.setGravity(Gravity.CENTER_VERTICAL);
-        rail.setPadding(18, 30, 18, 30);
-        rail.setBackground(pill(0xF21C1D22, 40));
-        rail.setElevation(16f);
-        // LocalHub's places, as on its own sidebar; picking one goes back to LocalHub there.
-        String[][] places = {{"Home", "home"}, {"Assistant", "assistant"}, {"Files", "files"}, {"Settings", "settings"}};
-        for (String[] p : places) {
-            TextView b = button(p[0], v -> toLocalHub(p[1]));
-            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            rail.addView(b, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
+        rail.setPadding(0, 56, 0, 56);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0xFC0B0D13, 0xF814161C });
+        bg.setCornerRadii(new float[] { 0, 0, 40, 40, 40, 40, 0, 0 });
+        rail.setBackground(bg);
+        rail.setElevation(24f);
+
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        brand.addView(logo, new LinearLayout.LayoutParams(64, 64));
+        TextView name = new TextView(this);
+        name.setText("LocalHub");
+        name.setTextColor(0xFFFFFFFF);
+        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 40);
+        name.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD));
+        name.setSingleLine(true);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        np.leftMargin = 22;
+        brand.addView(name, np);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, 64);
+        bp.leftMargin = 38;
+        rail.addView(brand, bp);
+
+        LinearLayout middle = new LinearLayout(this), foot = new LinearLayout(this);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        middle.setGravity(Gravity.CENTER_VERTICAL);
+        middle.setPadding(22, 0, 22, 0);
+        foot.setOrientation(LinearLayout.VERTICAL);
+        foot.setPadding(22, 0, 22, 0);
+        for (int i = 0; i < RAIL.length; i++) {
+            LinearLayout row = railRow(i);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 80);
+            lp.topMargin = 5; lp.bottomMargin = 5;
+            (i < RAIL_FOOT ? middle : foot).addView(row, lp);
+            railRows.add(row);
         }
-        TextView close = button("Close the browser", v -> finish());
-        close.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        rail.addView(close, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
-        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(380, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL);
-        rp.setMargins(24, 0, 0, 0);
+        rail.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1f));
+        rail.addView(foot, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(RAIL_W, -1, Gravity.START);
         rail.setVisibility(View.GONE);
         root.addView(rail, rp);
+        paintRail();
+    }
+
+    private LinearLayout railRow(int i) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(26, 0, 26, 0);
+        android.widget.ImageView ic = new android.widget.ImageView(this);
+        int res = getResources().getIdentifier("rail_" + RAIL[i][0], "drawable", getPackageName());
+        if (res != 0) ic.setImageDrawable(getResources().getDrawable(res, null).mutate());
+        row.addView(ic, new LinearLayout.LayoutParams(40, 40));
+        TextView lb = new TextView(this);
+        lb.setText(RAIL[i][1]);
+        lb.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 32);
+        lb.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        lb.setSingleLine(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = 28;
+        row.addView(lb, lp);
+        final int at = i;
+        row.setOnClickListener(v -> { railSel = at; pickRail(); });
+        return row;
+    }
+
+    private void paintRail() {
+        for (int i = 0; i < railRows.size(); i++) {
+            LinearLayout row = railRows.get(i);
+            boolean sel = i == railSel, here = "browser".equals(RAIL[i][0]);
+            int fg = sel ? 0xFF000000 : here ? 0xFFFFFFFF : 0x9EFFFFFF;
+            row.setBackground(sel ? pill(0xFFF2F2F5, 22) : null);
+            ((android.widget.ImageView) row.getChildAt(0)).setColorFilter(fg, android.graphics.PorterDuff.Mode.SRC_IN);
+            ((TextView) row.getChildAt(1)).setTextColor(fg);
+        }
+    }
+
+    private void pickRail() {
+        String id = RAIL[railSel][0];
+        if ("browser".equals(id)) { closeRail(); return; }
+        toLocalHub(id);
     }
 
     private boolean railOpen() { return rail.getVisibility() == View.VISIBLE; }
 
     private void openRail() {
         closeHeader();
+        railSel = 1; // where you are: the browser
+        paintRail();
         rail.setVisibility(View.VISIBLE);
-        rail.setAlpha(0f);
-        rail.setTranslationX(-60f);
-        rail.animate().alpha(1f).translationX(0f).setDuration(160).start();
-        rail.getChildAt(0).requestFocus();
+        rail.setAlpha(1f);
+        rail.setTranslationX(-RAIL_W);
+        rail.animate().translationX(0f).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+        showCursor(false);
     }
 
     private void closeRail() {
         if (!railOpen()) return;
-        rail.animate().alpha(0f).translationX(-60f).setDuration(140).withEndAction(() -> rail.setVisibility(View.GONE)).start();
+        rail.animate().translationX(-RAIL_W).setDuration(200).withEndAction(() -> rail.setVisibility(View.GONE)).start();
         if (!web.hasFocus()) web.requestFocus();
-        if (cx < 120) { cx = 140; placeCursor(); }
+        if (cx < RAIL_W * 0.3f) cx = 140;
+        showCursor(true);
+        placeCursor();
     }
 
     private void toLocalHub(String place) {
@@ -578,6 +732,7 @@ public class BrowserActivity extends Activity {
         fullView = null;
         if (fullDone != null) fullDone.onCustomViewHidden();
         fullDone = null;
+        placeCursor(); // the cursor back over the page
     }
 
     /* ── the remote ─────────────────────────────────────────────────────── */
@@ -587,9 +742,20 @@ public class BrowserActivity extends Activity {
         int code = e.getKeyCode();
         boolean dn = e.getAction() == KeyEvent.ACTION_DOWN;
         // The header and the sidebar are ordinary lists of buttons; their own keys, apart from the way out.
-        if (headerOpen() || railOpen()) {
-            if (dn && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) { closeHeader(); closeRail(); return true; }
-            if (railOpen() && dn && code == KeyEvent.KEYCODE_DPAD_RIGHT) { closeRail(); return true; }
+        if (railOpen()) {
+            if (!dn) return true;
+            switch (code) {
+                case KeyEvent.KEYCODE_DPAD_UP: if (railSel > 0) { railSel--; paintRail(); } return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN: if (railSel < RAIL.length - 1) { railSel++; paintRail(); } return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER: case KeyEvent.KEYCODE_BUTTON_A:
+                    if (e.getRepeatCount() == 0) pickRail();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_ESCAPE: closeRail(); return true;
+                default: return true;
+            }
+        }
+        if (headerOpen()) {
+            if (dn && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) { closeHeader(); return true; }
             if (headerOpen() && dn && code == KeyEvent.KEYCODE_DPAD_DOWN && !address.isFocused()) { closeHeader(); return true; }
             if (headerOpen() && dn && code == KeyEvent.KEYCODE_DPAD_DOWN && address.isFocused()) { closeHeader(); return true; }
             return super.dispatchKeyEvent(e);
@@ -627,7 +793,7 @@ public class BrowserActivity extends Activity {
     private void tell(Boolean loading) {
         final JSONObject o = new JSONObject();
         try {
-            o.put("open", true);
+            o.put("open", shown); // behind another app it says it's gone, even when a page finishes loading there
             o.put("url", web.getUrl() == null ? "" : web.getUrl());
             o.put("title", web.getTitle() == null ? "" : web.getTitle());
             o.put("canBack", web.canGoBack());
@@ -676,7 +842,7 @@ public class BrowserActivity extends Activity {
             case "forward": if (web.canGoForward()) web.goForward(); break;
             case "reload": web.reload(); break;
             case "close": finish(); break;
-            case "move": cx = (float) c.optDouble("x", 0.5) * w; cy = (float) c.optDouble("y", 0.5) * h; placeCursor(); hover(); break;
+            case "move": cx = (float) c.optDouble("x", 0.5) * w; cy = (float) c.optDouble("y", 0.5) * h; placeCursor(); restHover(); break;
             case "tap": cx = (float) c.optDouble("x", 0.5) * w; cy = (float) c.optDouble("y", 0.5) * h; placeCursor(); closeHeader(); closeRail(); click(); break;
             case "scroll":
                 if (c.has("x")) { cx = (float) c.optDouble("x") * w; cy = (float) c.optDouble("y") * h; placeCursor(); }
